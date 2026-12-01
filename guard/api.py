@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 
 from shadowrun import audit, db, policy
 
-from . import approvals, engine, integrity_api, intent_demo, provenance, registry, scenarios, stats, tools
+from . import approvals, engine, integrity_api, intent_demo, mcp_intent, provenance, registry, scenarios, stats, tools
 from .models import STORE, Session, ToolCall
 
 router = APIRouter(prefix="/api/v1/guard")
@@ -63,6 +63,28 @@ class DemoIn(BaseModel):
 
 class IntentReviewIn(BaseModel):
     decision: Literal["approve", "deny"]
+
+
+class MCPOperatorIn(BaseModel):
+    key: str = Field(min_length=32, max_length=256)
+
+
+class MCPReviewIn(MCPOperatorIn):
+    decision: Literal["approved", "denied"]
+
+
+@router.post("/mcp-intent/reviews", dependencies=[Depends(need_token)])
+def mcp_intent_reviews(body: MCPOperatorIn):
+    db.init_db()
+    return mcp_intent.review_details(body.key)
+
+
+@router.post("/mcp-intent/reviews/{approval_id}", dependencies=[Depends(need_token)])
+def mcp_intent_review(approval_id: str, body: MCPReviewIn):
+    db.init_db()
+    if not mcp_intent.record_review(approval_id, body.key, body.decision):
+        raise HTTPException(409, "Review unavailable, expired, or operator key incorrect.")
+    return {"state": body.decision}
 
 
 def _expire_intent_runs() -> None:

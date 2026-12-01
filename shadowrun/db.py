@@ -38,6 +38,9 @@ CREATE TABLE IF NOT EXISTS guard_findings (
 CREATE TABLE IF NOT EXISTS guard_approvals (
   id TEXT PRIMARY KEY, call_id TEXT, session_id TEXT, created_at TEXT, expires_at TEXT, state TEXT,
   resolved_by TEXT, resolved_at TEXT, note TEXT);
+CREATE TABLE IF NOT EXISTS guard_mcp_reviews (
+  id TEXT PRIMARY KEY, session_id TEXT NOT NULL, path TEXT NOT NULL, preview TEXT NOT NULL,
+  key_hash TEXT NOT NULL, expires REAL NOT NULL, state TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS guard_tool_baselines (
   tool TEXT PRIMARY KEY, server TEXT, desc_sha256 TEXT, schema_sha256 TEXT, approved INTEGER, first_seen TEXT,
   last_changed TEXT, quarantined INTEGER, description TEXT);

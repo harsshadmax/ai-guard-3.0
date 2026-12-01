@@ -217,4 +217,43 @@
     approve.addEventListener("click", function () { sendReview("approve"); });
     deny.addEventListener("click", function () { sendReview("deny"); });
   }
+  var mcpForm = $("#mcp-intent-form");
+  if (mcpForm) {
+    var mcpItems = $("#mcp-intent-items"), mcpStatus = $("#mcp-intent-status");
+    var mcpBase = "/api/v1/guard/mcp-intent/reviews";
+    function loadReviews(key) {
+      clear(mcpItems);
+      return api(mcpBase, {method: "POST", body: {key: key}}).then(function (rows) {
+        mcpStatus.textContent = rows.length ? "Approve a held edit, then retry the exact call in the MCP client."
+          : "No active reviews for this operator key.";
+        rows.forEach(function (row) {
+          var card = h("div", {"class": "card"}, h("h3", {}, row.path), h("p", {}, "Status: " + row.state),
+            h("pre", {"class": "sinkbox"}, row.preview));
+          if (row.state === "pending") {
+            var buttons = ["approved", "denied"].map(function (decision) {
+              var button = h("button", {type: "button", "class": "btn ghost"},
+                decision === "approved" ? "Approve held edit" : "Deny held edit");
+              button.addEventListener("click", function () {
+                buttons.forEach(function (other) { other.disabled = true; });
+                api(mcpBase + "/" + encodeURIComponent(row.id), {method: "POST", body: {key: key, decision: decision}})
+                  .then(function () { return loadReviews(key); })
+                  .catch(function (e) {
+                    mcpStatus.textContent = e.message;
+                    buttons.forEach(function (other) { other.disabled = false; });
+                  });
+              });
+              return button;
+            });
+            card.appendChild(h("div", {"class": "row-btns"}, buttons));
+          }
+          mcpItems.appendChild(card);
+        });
+      });
+    }
+    mcpForm.addEventListener("submit", function (event) {
+      event.preventDefault();
+      var key = $("#mcp-intent-key").value;
+      loadReviews(key).catch(function (e) { mcpStatus.textContent = e.message; });
+    });
+  }
 })();

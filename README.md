@@ -68,6 +68,8 @@ Open [the local dashboard](http://127.0.0.1:8000/guard). In **Guard demo**, run 
 
 ### Intent Firewall jury demo
 
+For a coding client connected over local MCP, follow the [MCP jury setup and test script](docs/jury-demo.md).
+
 Start the dashboard and open [Intent Firewall](http://127.0.0.1:8000/guard/intent-demo).
 Click **Run login fix**, then choose **Approve** or **Deny** for the shared file.
 Run the login fix again to show the other outcome.

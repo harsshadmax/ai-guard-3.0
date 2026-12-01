@@ -11,6 +11,7 @@
 import argparse
 import json
 import sys
+from pathlib import Path
 
 from shadowrun import audit, config, db, policy
 
@@ -76,6 +77,9 @@ def main(argv=None) -> int:
     sub.add_parser("verify-audit")
     intent = sub.add_parser("intent-demo", help="run the simulated Intent Firewall jury demo")
     intent.add_argument("--review", choices=["ask", "approve", "deny"], default="ask")
+    scoped = sub.add_parser("mcp-intent", help="serve task-scoped jury tools over local MCP stdio")
+    scoped.add_argument("--operator-key-sha256", required=True)
+    scoped.add_argument("--mode", choices=["investigate", "fix"], default="fix")
     m = sub.add_parser("mcp", help="run as an MCP stdio proxy in front of an upstream MCP server")
     m.add_argument("--role", default="mcp-agent")
     m.add_argument("upstream", nargs=argparse.REMAINDER)
@@ -86,6 +90,9 @@ def main(argv=None) -> int:
     if a.cmd == "intent-demo":
         from .intent_demo import main as intent_main
         return intent_main(a.review)
+    if a.cmd == "mcp-intent":
+        from .mcp_intent import serve
+        return serve(a.operator_key_sha256, a.mode)
     if a.cmd == "serve":
         import uvicorn
         db.init_db()
@@ -100,7 +107,6 @@ def main(argv=None) -> int:
     if a.cmd == "doctor":
         return cmd_doctor(a)
     if a.cmd == "policy":
-        from pathlib import Path
         probs = policy.lint_policy(Path(a.path))
         _print("policy OK" if not probs else "\n".join(f"problem: {x}" for x in probs))
         return 0 if not probs else 1

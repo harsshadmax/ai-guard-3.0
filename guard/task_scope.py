@@ -98,7 +98,7 @@ class TaskController:
             call = ToolCall(session_id=self.session.id, tool=tool, args=args)
             return engine.guard(call, self.session, task_scope=self.scope)
 
-    def review(self, request_id: str, approve: bool):
+    def review(self, request_id: str, approve: bool, *, once: bool = False):
         """Resolve once. Approval authorizes the path and resumes only the original snapshot."""
         with self._lock:
             for resource, (pending_id, call, deadline) in list(self.scope.pending.items()):
@@ -118,7 +118,11 @@ class TaskController:
                     return baseline
                 self.scope.grants.add(resource)
                 resumed = ToolCall(session_id=self.session.id, tool=call.tool, args=call.args)
-                return engine.guard(resumed, self.session, task_scope=self.scope)
+                try:
+                    return engine.guard(resumed, self.session, task_scope=self.scope)
+                finally:
+                    if once:
+                        self.scope.grants.discard(resource)
             return None
 
     def close(self):

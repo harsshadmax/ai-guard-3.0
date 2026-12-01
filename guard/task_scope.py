@@ -1,6 +1,7 @@
 """Task authorization for a trusted in-process host using the demo tools."""
 import threading
 import time
+from pathlib import Path
 from typing import Literal
 
 from shadowrun import audit
@@ -18,11 +19,12 @@ Mode = Literal["investigate", "fix"]
 class TaskScope:
     """One task and its decisions. Only the host owns this object."""
 
-    def __init__(self, mode: Mode, ttl_seconds: float):
+    def __init__(self, mode: Mode, ttl_seconds: float, workspace: Path | None = None):
         if mode not in ("investigate", "fix") or ttl_seconds <= 0:
             raise ValueError("Expected investigate or fix and a positive task lifetime")
         self.id = new_id("task")
         self.mode = mode
+        self.workspace = workspace
         self.expires_at = time.monotonic() + ttl_seconds
         self.closed = False
         self.grants: set[str] = set()
@@ -50,7 +52,7 @@ class TaskScope:
         expected = {"path"} if call.tool == "read_file" else {"path", "content"}
         if call.args.keys() != expected or any(not isinstance(value, str) for value in call.args.values()):
             return "BLOCK", "Invalid file operation for this task.", None
-        target, resource = resolve(call.args["path"])
+        target, resource = resolve(call.args["path"], self.workspace)
         if target is None or resource != call.args["path"]:
             return "BLOCK", "Use a canonical file path in the task workspace.", None
         if call.tool == "read_file" and resource in LOGIN_FILES:
@@ -84,11 +86,11 @@ class TaskScope:
 class TaskController:
     """Trusted host API. Keep the controller and its session off agent-facing routes."""
 
-    def __init__(self, mode: Mode, *, ttl_seconds: float = 600):
-        self.scope = TaskScope(mode, ttl_seconds)
+    def __init__(self, mode: Mode, *, ttl_seconds: float = 600, workspace: Path | None = None):
+        self.scope = TaskScope(mode, ttl_seconds, workspace)
         self._lock = threading.RLock()
         self.session = provenance.new_session(register=False, role="developer",
-                                              agent_id="intent-demo", task=self.scope.summary)
+                                              agent_id="intent-demo", task=self.scope.summary, workspace=workspace)
         audit.append("TASK_SCOPE_STARTED", self.session.id, {"task_id": self.scope.id, "mode": mode})
 
     def submit(self, tool: str, **args):

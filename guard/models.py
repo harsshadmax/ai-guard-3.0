@@ -3,6 +3,7 @@ import threading
 import time
 import uuid
 from enum import Enum
+from pathlib import Path
 from typing import Any, Callable
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -68,6 +69,7 @@ class Session(BaseModel):
     agent_id: str = "agent"
     guard_on: bool = True
     task: str = ""
+    workspace: Path | None = Field(default=None, exclude=True)
     taint: Trust = Trust.trusted
     sources: list[Source] = Field(default_factory=list)
     history: list[dict] = Field(default_factory=list)     # [{tool, tool_class, path_class, decision, ts}]

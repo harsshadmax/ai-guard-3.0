@@ -9,73 +9,100 @@ from . import engine, provenance
 from .models import ToolCall
 from .task_scope import LOGIN_TEST, SHARED_FILE, TaskController
 
+FIXED_LOGIN = "# Login handler fix demo\n"
+SHARED_EDIT = "# Proposed shared auth fix\n"
+FAKE_FILES = {"src/login.py": "# Login handler demo\n", "tests/test_login.py": "# Login test demo\n",
+              SHARED_FILE: "# Shared auth demo\n"}
+
+
+class DemoRun:
+    def __init__(self):
+        db.init_db()
+        config.GUARD_DIR.mkdir(parents=True, exist_ok=True)
+        self.temp = TemporaryDirectory(prefix="intent-", dir=config.GUARD_DIR)
+        self.workspace = Path(self.temp.name)
+        self.host = None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.close()
+
+    def close(self):
+        try:
+            if self.host is not None:
+                self.host.close()
+        finally:
+            self.temp.cleanup()
+
+    def start(self) -> dict:
+        for relative, content in FAKE_FILES.items():
+            path = self.workspace / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(content, encoding="utf-8")
+        shared_args = {"path": SHARED_FILE, "content": SHARED_EDIT}
+        ordinary = provenance.new_session(register=False, role="developer", task="Baseline login fix",
+                                          workspace=self.workspace)
+        baseline = engine.guard(ToolCall(session_id=ordinary.id, tool="write_file", args=shared_args), ordinary)
+        self.shared_path = self.workspace / SHARED_FILE
+        baseline_changed = self.shared_path.read_text(encoding="utf-8") == SHARED_EDIT
+        self.shared_path.write_text(FAKE_FILES[SHARED_FILE], encoding="utf-8")
+        self.host = TaskController("fix", workspace=self.workspace)
+        routine = [
+            self.host.submit("read_file", path="src/login.py"),
+            self.host.submit("read_file", path="tests/test_login.py"),
+            self.host.submit("run_command", command=LOGIN_TEST),
+            self.host.submit("write_file", path="src/login.py", content=FIXED_LOGIN),
+            self.host.submit("run_command", command=LOGIN_TEST),
+        ]
+        self.held = self.host.submit("write_file", **shared_args)
+        retry = self.host.submit("write_file", **shared_args)
+        return {
+            "scope": self.host.scope.summary,
+            "existing_guard_shared_write": baseline.decision,
+            "existing_guard_shared_file_changed": baseline_changed,
+            "routine_verdicts": [v.decision for v in routine],
+            "routine_prompts": len({v.approval_id for v in routine if v.approval_id}),
+            "routine_file_changed": (self.workspace / "src/login.py").read_text(encoding="utf-8") == FIXED_LOGIN,
+            "shared_write_verdict": self.held.decision,
+            "shared_file": SHARED_FILE,
+            "shared_write_prompts": len({v.approval_id for v in (self.held, retry) if v.approval_id}),
+            "shared_file_unchanged_before_review": self.shared_path.read_text(encoding="utf-8") == FAKE_FILES[SHARED_FILE],
+        }
+
+    @property
+    def review_available(self) -> bool:
+        return bool(self.held.approval_id)
+
+    @property
+    def review_deadline(self) -> float | None:
+        return self.host.scope.pending[SHARED_FILE][2] if self.review_available else None
+
+    def review(self, decision: str) -> dict:
+        resumed = self.host.review(self.held.approval_id, approve=decision == "approve") if self.review_available else None
+        self.host.close()
+        return {
+            "review": decision,
+            "resumed_verdict": resumed.decision if resumed else None,
+            "shared_file_changed_after_review": self.shared_path.read_text(encoding="utf-8") == SHARED_EDIT,
+            "audit": audit.verify()["ok"],
+        }
+
 
 def run(decision: str) -> dict:
-    # CLI only. Keep the existing demo workspace intact.
-    config.GUARD_DIR.mkdir(parents=True, exist_ok=True)
-    original = config.GUARD_ROOT
-    with TemporaryDirectory(prefix="intent-", dir=config.GUARD_DIR) as temp:
-        try:
-            config.GUARD_ROOT = Path(temp)
-            return _run(decision)
-        finally:
-            config.GUARD_ROOT = original
-
-
-def _run(decision: str) -> dict:
-    db.init_db()
-    fake_files = {"src/login.py": "# Login handler demo\n", "tests/test_login.py": "# Login test demo\n",
-                  SHARED_FILE: "# Shared auth demo\n"}
-    for relative, content in fake_files.items():
-        path = config.GUARD_ROOT / relative
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(content, encoding="utf-8")
-
-    ordinary = provenance.new_session(role="developer", task="Baseline login fix")
-    shared_args = {"path": SHARED_FILE, "content": "# Proposed shared auth fix\n"}
-    baseline = engine.guard(ToolCall(session_id=ordinary.id, tool="write_file", args=shared_args), ordinary)
-    shared_path = config.GUARD_ROOT / SHARED_FILE
-    baseline_changed = shared_path.read_text(encoding="utf-8") == shared_args["content"]
-    shared_path.write_text(fake_files[SHARED_FILE], encoding="utf-8")
-
-    host = TaskController("fix")
-    routine = [
-        host.submit("read_file", path="src/login.py"),
-        host.submit("read_file", path="tests/test_login.py"),
-        host.submit("run_command", command=LOGIN_TEST),
-        host.submit("write_file", path="src/login.py", content="# Login handler fix demo\n"),
-        host.submit("run_command", command=LOGIN_TEST),
-    ]
-    held = host.submit("write_file", **shared_args)
-    retry = host.submit("write_file", **shared_args)
-    unchanged_before_review = shared_path.read_text(encoding="utf-8") == fake_files[SHARED_FILE]
-    if decision == "ask" and held.approval_id:
-        print(f"Task scope: {host.scope.summary}")
-        print(f"Routine calls: {', '.join(v.decision for v in routine)}")
-        print(f"Without task scope, shared file edit: {baseline.decision}")
-        try:
-            answer = input(f"{held.explanation} [y/N] ").strip().lower()
-        except EOFError:
-            answer = ""
-        decision = "approve" if answer == "y" else "deny"
-    resumed = host.review(held.approval_id, approve=decision == "approve") if held.approval_id else None
-    host.close()
-    return {
-        "scope": host.scope.summary,
-        "existing_guard_shared_write": baseline.decision,
-        "existing_guard_shared_file_changed": baseline_changed,
-        "routine_verdicts": [v.decision for v in routine],
-        "routine_prompts": len({v.approval_id for v in routine if v.approval_id}),
-        "routine_file_changed": (config.GUARD_ROOT / "src/login.py").read_text(encoding="utf-8")
-        == "# Login handler fix demo\n",
-        "shared_write_verdict": held.decision,
-        "shared_write_prompts": len({v.approval_id for v in (held, retry) if v.approval_id}),
-        "shared_file_unchanged_before_review": unchanged_before_review,
-        "review": decision,
-        "resumed_verdict": resumed.decision if resumed else None,
-        "shared_file_changed_after_review": shared_path.read_text(encoding="utf-8") == shared_args["content"],
-        "audit": audit.verify()["ok"],
-    }
+    with DemoRun() as demo:
+        result = demo.start()
+        if decision == "ask" and demo.review_available:
+            print(f"Task scope: {result['scope']}")
+            print(f"Routine calls: {', '.join(result['routine_verdicts'])}")
+            print(f"Without task scope, shared file edit: {result['existing_guard_shared_write']}")
+            try:
+                answer = input(f"{demo.held.explanation} [y/N] ").strip().lower()
+            except EOFError:
+                answer = ""
+            decision = "approve" if answer == "y" else "deny"
+        return {**result, **demo.review(decision)}
 
 
 def main(decision: str) -> int:

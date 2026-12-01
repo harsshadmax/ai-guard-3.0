@@ -2,7 +2,10 @@
 Mutating routes need the same X-Demo-Token header as the rest of Shadow-Run."""
 import asyncio
 import json
+import secrets
 import threading
+import time
+from typing import Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from fastapi.responses import StreamingResponse
@@ -10,12 +13,14 @@ from pydantic import BaseModel, Field
 
 from shadowrun import audit, db, policy
 
-from . import approvals, engine, integrity_api, provenance, registry, scenarios, stats, tools
+from . import approvals, engine, integrity_api, intent_demo, provenance, registry, scenarios, stats, tools
 from .models import STORE, Session, ToolCall
 
 router = APIRouter(prefix="/api/v1/guard")
 MAX_BODY = 256 * 1024
 DEMO_LOCK = threading.Lock()
+_INTENT_LOCK = threading.Lock()
+_INTENT_RUNS: dict[str, tuple[float, intent_demo.DemoRun]] = {}
 
 
 def need_token(request: Request, x_demo_token: str | None = Header(default=None)):
@@ -54,6 +59,50 @@ class DecisionIn(BaseModel):
 class DemoIn(BaseModel):
     scenario: str = Field("hidden-text", max_length=40)
     mode: str = Field("both", pattern="^(on|off|both)$")
+
+
+class IntentReviewIn(BaseModel):
+    decision: Literal["approve", "deny"]
+
+
+def _expire_intent_runs() -> None:
+    now = time.monotonic()
+    for key, (deadline, demo) in list(_INTENT_RUNS.items()):
+        if deadline <= now:
+            del _INTENT_RUNS[key]
+            demo.close()
+
+
+@router.post("/intent-demo", dependencies=[Depends(need_token)])
+def start_intent_demo():
+    with _INTENT_LOCK:
+        _expire_intent_runs()
+        if len(_INTENT_RUNS) >= 16:
+            raise HTTPException(429, "Finish a pending demo or wait for it to expire.")
+        demo = intent_demo.DemoRun()
+        retained = False
+        try:
+            result = demo.start()
+            run_id = None
+            if demo.review_deadline is not None:
+                run_id = secrets.token_urlsafe(24)
+                _INTENT_RUNS[run_id] = (demo.review_deadline, demo)
+                retained = True
+            return {**result, "run_id": run_id}
+        finally:
+            if not retained:
+                demo.close()
+
+
+@router.post("/intent-demo/{run_id}/review", dependencies=[Depends(need_token)])
+def review_intent_demo(run_id: str, body: IntentReviewIn):
+    with _INTENT_LOCK:
+        _expire_intent_runs()
+        entry = _INTENT_RUNS.pop(run_id, None)
+        if entry is None:
+            raise HTTPException(404, "This demo review expired or was already used. Run it again.")
+        with entry[1] as demo:
+            return demo.review(body.decision)
 
 
 def _verdict_json(v) -> dict:

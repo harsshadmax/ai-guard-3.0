@@ -63,6 +63,11 @@ def demo_page(request: Request):
     return _page(request, "guard_demo.html", "guard-demo", scenarios=scenarios.SCENARIOS)
 
 
+@router.get("/guard/intent-demo")
+def intent_demo_page(request: Request):
+    return _page(request, "guard_intent_demo.html", "guard-intent-demo")
+
+
 # ---------------------------------------------------------------- fragments
 @router.get("/ui/guard/cards")
 def frag_cards(request: Request):

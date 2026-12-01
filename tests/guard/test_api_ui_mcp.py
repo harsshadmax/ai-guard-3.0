@@ -48,6 +48,34 @@ def test_mutating_routes_need_the_token_and_limit_size(client):
     assert client.post("/api/v1/guard/call", headers=H, json={"session_id": "ses_none", "tool": "read_file"}).status_code == 404
 
 
+def test_intent_dashboard_approve_and_deny(client):
+    base = "/api/v1/guard/intent-demo"
+    page = client.get("/guard/intent-demo")
+    assert page.status_code == 200
+    assert all(label in page.text for label in ("Run login fix", "Approve", "Deny"))
+    assert client.post(base).status_code == 401
+
+    for decision in ("deny", "approve"):
+        run = client.post(base, headers=H)
+        assert run.status_code == 200
+        result = run.json()
+        assert result["routine_verdicts"] == ["ALLOW"] * 5
+        assert result["routine_file_changed"] and result["routine_prompts"] == 0
+        assert result["shared_write_verdict"] == "ASK" and result["shared_write_prompts"] == 1
+        assert result["shared_file_unchanged_before_review"]
+        review = f"{base}/{result['run_id']}/review"
+        assert client.post(review, json={"decision": decision}).status_code == 401
+        assert client.post(review, headers=H, json={"decision": "invalid"}).status_code == 422
+        outcome = client.post(review, headers=H, json={"decision": decision})
+        assert outcome.status_code == 200
+        assert outcome.json()["shared_file_changed_after_review"] == (decision == "approve")
+        assert outcome.json()["audit"]
+        assert client.post(review, headers=H, json={"decision": decision}).status_code == 404
+
+    assert not (config.GUARD_ROOT / "src/login.py").exists()
+    assert not list(config.GUARD_DIR.glob("intent-*"))
+
+
 def test_what_if_does_not_execute(client):
     r = client.post("/api/v1/guard/evaluate", headers=H, json={"role": "developer", "taint": "untrusted",
                                                                "tool": "delete_file", "args": {"path": "reports/weekly_metrics.csv"}})

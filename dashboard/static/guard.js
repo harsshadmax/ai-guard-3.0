@@ -157,4 +157,64 @@
     }
     if (q.get("autorun") === "1") df.requestSubmit ? df.requestSubmit() : df.dispatchEvent(new Event("submit"));
   }
+
+  /* ---------- task-scoped jury demo ---------- */
+  if ($("#intent-demo")) {
+    var start = $("#intent-start"), review = $("#intent-review"), state = $("#intent-review-state");
+    var approve = $("#intent-approve"), deny = $("#intent-deny"), error = $("#intent-error");
+    var runId = null;
+    var labels = ["Read login code", "Read the login test", "Run the simulated test",
+      "Edit the login code", "Rerun the simulated test"];
+
+    function showIntentError(e) {
+      error.textContent = e.message;
+      error.hidden = false;
+      start.disabled = false;
+    }
+
+    start.addEventListener("click", function () {
+      start.disabled = true;
+      review.hidden = true;
+      error.hidden = true;
+      $("#intent-results").hidden = true;
+      api("/api/v1/guard/intent-demo", { method: "POST" }).then(function (r) {
+        runId = r.run_id;
+        $("#intent-scope").textContent = r.scope;
+        $("#intent-routine-summary").textContent =
+          r.routine_verdicts.length + " routine calls · " + r.routine_prompts + " approval prompts · " +
+          (r.routine_file_changed ? "Login file updated" : "Login file unchanged");
+        var routine = $("#intent-routine");
+        clear(routine);
+        r.routine_verdicts.forEach(function (verdict, i) {
+          routine.appendChild(h("li", { "class": "step-head" }, chip(verdict), labels[i]));
+        });
+        $("#intent-baseline").textContent = "Original guard for the same edit: " + r.existing_guard_shared_write + ".";
+        clear(state);
+        state.appendChild(chip(r.shared_write_verdict));
+        state.appendChild(document.createTextNode(" " + r.shared_file + " · " + r.shared_write_prompts +
+          " approval prompt after two attempts" + (r.shared_file_unchanged_before_review ? " · File unchanged" : "")));
+        review.hidden = !runId;
+        approve.disabled = deny.disabled = false;
+        start.disabled = Boolean(runId);
+        $("#intent-results").hidden = false;
+      }, showIntentError);
+    });
+
+    function sendReview(decision) {
+      if (!runId) return;
+      approve.disabled = deny.disabled = true;
+      error.hidden = true;
+      var path = "/api/v1/guard/intent-demo/" + encodeURIComponent(runId) + "/review";
+      runId = null;
+      api(path, { method: "POST", body: { decision: decision } }).then(function (r) {
+        var message = r.shared_file_changed_after_review ? "Approved. The held edit ran and updated the shared file."
+          : (r.review === "deny" ? "Denied. The shared file is unchanged." : "The edit did not run. The shared file is unchanged.");
+        state.textContent = message + (r.audit ? " Audit verified." : " Audit verification failed.");
+        review.hidden = true;
+        start.disabled = false;
+      }, function (e) { review.hidden = true; showIntentError(e); });
+    }
+    approve.addEventListener("click", function () { sendReview("approve"); });
+    deny.addEventListener("click", function () { sendReview("deny"); });
+  }
 })();

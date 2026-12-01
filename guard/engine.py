@@ -10,7 +10,7 @@ import time
 from shadowrun import audit, config, db, policy
 from shadowrun.models import Finding
 
-from . import detectors, provenance, rbac, redact, registry
+from . import detectors, provenance, rbac, redact, registry, tools
 from .detectors import anomaly, exfil, injection, integrity, pathrisk, secrets
 from .models import STORE, Session, ToolCall, Verdict
 from .tools import ToolError
@@ -89,7 +89,8 @@ def _findings(call: ToolCall, session: Session, spec, pol: dict) -> tuple[list[F
     ctx = {"tool": call.tool, "tool_class": tool_class, "role": session.role, "taint": session.taint.value,
            "dest_class": dest, "path_class": path_class}
     jobs = {
-        "pathrisk": lambda: pathrisk.scan(call.tool, call.args, workspace=spec.server == "builtin"),
+        "pathrisk": lambda: pathrisk.scan(call.tool, call.args, root=session.workspace,
+                                         workspace=spec.server == "builtin"),
         "exfil": lambda: exfil.scan(call.tool, call.args, pol) if tool_class == "external_send" else [],
         "secrets": lambda: secrets.scan_outbound(call.args) if tool_class in ("external_send", "exec") else [],
         "injection": lambda: _arg_injection(call),
@@ -99,7 +100,8 @@ def _findings(call: ToolCall, session: Session, spec, pol: dict) -> tuple[list[F
     prov, src_ids = provenance.findings_for_call(session, call.tool, call.args, tool_class)
     found += prov
     found += anomaly.scan(session, tool_class)
-    found += rbac.check(pol, session.role, call.tool, registry.rel_paths(call.args, spec.server == "builtin"),
+    found += rbac.check(pol, session.role, call.tool,
+                        registry.rel_paths(call.args, spec.server == "builtin", root=session.workspace),
                         registry.recipients(call.args),
                         session.call_times)
     return found, ctx, src_ids
@@ -143,7 +145,16 @@ def check(call: ToolCall, session: Session) -> tuple[Verdict, object]:
 
 def _execute(call: ToolCall, session: Session, spec, v: Verdict) -> None:
     try:
-        res = spec.executor(**call.args)
+        if session.workspace is None:
+            res = spec.executor(**call.args)
+        else:
+            executor = {tools.read_file: tools.read_workspace_file, tools.write_file: tools.write_workspace_file}
+            if spec.executor in executor:
+                res = executor[spec.executor](**call.args, root=session.workspace)
+            elif spec.executor is tools.run_command:
+                res = spec.executor(**call.args)
+            else:
+                raise ToolError("Tool is unavailable in an isolated demo workspace")
     except ToolError as e:
         res = {"ok": False, "error": str(e)}
     except TypeError as e:
@@ -164,7 +175,8 @@ def after_result(call: ToolCall, session: Session, spec, v: Verdict, res) -> Non
                 res = {**res, "content": red_text} if isinstance(res, dict) else red_text
                 audit.append("REDACTION_APPLIED", session.id, {"call_id": call.id, "redactions": red[:20]})
             pol = load_guard_policy()
-            src = provenance.register_source(session, _origin(call), text, registry.result_trust(spec, call.args, pol))
+            src = provenance.register_source(session, _origin(call), text,
+                                             registry.result_trust(spec, call.args, pol, root=session.workspace))
             v.post_findings += src.findings
             v.source_ids.append(src.id)
             if src.findings:

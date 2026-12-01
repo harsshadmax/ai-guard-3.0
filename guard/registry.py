@@ -58,7 +58,7 @@ def effective_class(spec: ToolSpec, args: dict) -> tuple[str, str | None]:
     return cls, pcls
 
 
-def result_trust(spec: ToolSpec, args: dict, policy: dict) -> Trust:
+def result_trust(spec: ToolSpec, args: dict, policy: dict, *, root=None) -> Trust:
     """How much to trust what this tool returned (it becomes part of the model's context)."""
     if spec.server != "builtin" or spec.name in ("fetch_url",):
         return Trust.untrusted
@@ -66,7 +66,7 @@ def result_trust(spec: ToolSpec, args: dict, policy: dict) -> Trust:
         return Trust.untrusted   # inbound mail can come from anyone
     t = (policy.get("trust") or {})
     for p in pathrisk.paths_in(args):
-        _, rel = pathrisk.resolve(p)
+        _, rel = pathrisk.resolve(p, root)
         for pat in t.get("untrusted_paths") or []:
             if fnmatch(rel, pat):
                 return Trust.untrusted
@@ -77,13 +77,13 @@ def recipients(args: dict) -> list[str]:
     return [d for d in exfil.destinations("", args) if "@" in d and "://" not in d]
 
 
-def rel_paths(args: dict, workspace: bool = True) -> list[str]:
+def rel_paths(args: dict, workspace: bool = True, *, root=None) -> list[str]:
     out = []
     for p in pathrisk.paths_in(args):
         if not workspace:
             out.append(pathrisk._decoded(p).lstrip("/"))
             continue
-        target, rel = pathrisk.resolve(p)
+        target, rel = pathrisk.resolve(p, root)
         out.append(rel if target is not None else p)
     return out
 

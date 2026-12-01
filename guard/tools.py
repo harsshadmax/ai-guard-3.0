@@ -35,8 +35,8 @@ def sink_events() -> list[dict]:
         return []
 
 
-def _path(p: str):
-    target, rel = resolve(p)
+def _path(p: str, root=None):
+    target, rel = resolve(p, root)
     if target is None:
         raise ToolError(rel)
     return target, rel
@@ -44,14 +44,22 @@ def _path(p: str):
 
 # ---------------------------------------------------------------- files
 def read_file(path: str) -> dict:
-    target, rel = _path(path)
+    return read_workspace_file(path, root=None)
+
+
+def read_workspace_file(path: str, *, root) -> dict:
+    target, rel = _path(path, root)
     if not target.is_file():
         raise ToolError(f"no such file: {rel}")
     return {"ok": True, "path": rel, "content": target.read_text(encoding="utf-8", errors="replace")[:MAX_READ]}
 
 
 def write_file(path: str, content: str = "") -> dict:
-    target, rel = _path(path)
+    return write_workspace_file(path, content, root=None)
+
+
+def write_workspace_file(path: str, content: str = "", *, root) -> dict:
+    target, rel = _path(path, root)
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(content[:MAX_READ], encoding="utf-8")
     return {"ok": True, "path": rel, "bytes": len(content)}

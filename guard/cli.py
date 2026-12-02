@@ -80,6 +80,10 @@ def main(argv=None) -> int:
     scoped = sub.add_parser("mcp-intent", help="serve task-scoped jury tools over local MCP stdio")
     scoped.add_argument("--operator-key-sha256", required=True)
     scoped.add_argument("--mode", choices=["investigate", "fix"], default="fix")
+    scoped.add_argument("--workspace", type=Path, help="explicitly authorize an existing checkout")
+    scoped.add_argument("--read-path", action="append", default=[], help="existing file, relative to workspace")
+    scoped.add_argument("--write-path", action="append", default=[], help="existing file allowed for routine edits")
+    scoped.add_argument("--review-path", action="append", default=[], help="existing file editable after review")
     m = sub.add_parser("mcp", help="run as an MCP stdio proxy in front of an upstream MCP server")
     m.add_argument("--role", default="mcp-agent")
     m.add_argument("upstream", nargs=argparse.REMAINDER)
@@ -92,7 +96,13 @@ def main(argv=None) -> int:
         return intent_main(a.review)
     if a.cmd == "mcp-intent":
         from .mcp_intent import serve
-        return serve(a.operator_key_sha256, a.mode)
+        if a.workspace is None and (a.read_path or a.write_path or a.review_path):
+            scoped.error("file scope requires --workspace")
+        try:
+            return serve(a.operator_key_sha256, a.mode, workspace=a.workspace,
+                         read_paths=a.read_path, write_paths=a.write_path, review_paths=a.review_path)
+        except ValueError as error:
+            scoped.error(str(error))
     if a.cmd == "serve":
         import uvicorn
         db.init_db()

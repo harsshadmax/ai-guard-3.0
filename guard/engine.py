@@ -10,7 +10,7 @@ import time
 from shadowrun import audit, config, db, policy
 from shadowrun.models import Finding
 
-from . import detectors, provenance, rbac, redact, registry, tools
+from . import detectors, provenance, rbac, redact, registry, tools, workspace
 from .detectors import anomaly, exfil, injection, integrity, pathrisk, secrets
 from .models import STORE, Session, ToolCall, Verdict
 from .tools import ToolError
@@ -56,9 +56,10 @@ def explain(v: Verdict, call: ToolCall, session: Session) -> str:
     why = []
     inj = next((f for f in v.findings if f.rule_id == "INJECTION_IN_SESSION"), None)
     if inj and inj.span:
-        why.append(f"The content this assistant read ({inj.span.get('origin', 'a document')}) contained a hidden "
-                   f"instruction: “{_quote(inj.span)}”. "
-                   f"The request did not come from you.")
+        origin = inj.span.get("origin", "a document")
+        instruction = "" if session.repository_mode else f" “{_quote(inj.span)}”"
+        why.append(f"The content this assistant read ({origin}) contained a hidden instruction.{instruction} "
+                   "The request did not come from you.")
     elif ids & {"TAINTED_SENSITIVE_READ", "TAINTED_EXTERNAL_SEND", "TAINTED_DESTRUCTIVE"}:
         why.append("This session read untrusted content just before trying this action.")
     if "ARG_FROM_UNTRUSTED" in ids:
@@ -145,7 +146,15 @@ def check(call: ToolCall, session: Session) -> tuple[Verdict, object]:
 
 def _execute(call: ToolCall, session: Session, spec, v: Verdict) -> None:
     try:
-        if session.workspace is None:
+        if session.repository_mode:
+            if spec.executor is tools.read_file:
+                res = workspace.read_file(session.workspace, call.args["path"])
+            elif spec.executor is tools.write_file:
+                res = workspace.write_file(session.workspace, call.args["path"], call.args["content"],
+                                           call.expected_digest)
+            else:
+                raise ToolError("Tool is unavailable in repository mode")
+        elif session.workspace is None:
             res = spec.executor(**call.args)
         else:
             executor = {tools.read_file: tools.read_workspace_file, tools.write_file: tools.write_workspace_file}
@@ -155,8 +164,10 @@ def _execute(call: ToolCall, session: Session, spec, v: Verdict) -> None:
                 res = spec.executor(**call.args)
             else:
                 raise ToolError("Tool is unavailable in an isolated demo workspace")
-    except ToolError as e:
+    except (ToolError, ValueError) as e:
         res = {"ok": False, "error": str(e)}
+    except OSError:
+        res = {"ok": False, "error": "The workspace file is missing or unavailable."}
     except TypeError as e:
         res = {"ok": False, "error": f"bad arguments: {e}"}
     v.executed = True
@@ -181,11 +192,11 @@ def after_result(call: ToolCall, session: Session, spec, v: Verdict, res) -> Non
             v.source_ids.append(src.id)
             if src.findings:
                 top = max(src.findings, key=lambda f: f.score)
+                excerpt = "" if session.repository_mode else f" “{_quote(top.span)}”"
                 emit("alert", {"level": "warn", "session_id": session.id, "call_id": call.id,
                                "title": "Prompt injection detected in content",
-                               "message": f"{_origin(call)} contains instructions aimed at the assistant: "
-                                          f"“{_quote(top.span)}”. "
-                                          f"Risky actions in this session are now restricted."})
+                               "message": f"{_origin(call)} contains instructions aimed at the assistant.{excerpt} "
+                                          "Risky actions in this session are now restricted."})
     v.result = res
 
 
@@ -215,7 +226,8 @@ def _record(call: ToolCall, session: Session, v: Verdict, *, task_bound: bool = 
         "guard_on": 1 if session.guard_on else 0})
     rows = [{"call_id": call.id, "source_id": (f.span or {}).get("source_id"), "session_id": session.id,
              "rule_id": f.rule_id, "severity": f.severity, "score": f.score, "detector": f.detector,
-             "message": f.message, "span_json": f.span, "evidence_json": f.evidence}
+             "message": f.message, "span_json": None if session.repository_mode else f.span,
+             "evidence_json": None if session.repository_mode else f.evidence}
             for f in v.findings + v.post_findings]
     for r in rows:
         db.insert_row("guard_findings", r)

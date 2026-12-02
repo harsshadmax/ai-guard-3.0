@@ -43,7 +43,8 @@ def register_source(session: Session, origin: str, raw: str, trust: Trust, scan:
     raised = session.raise_taint(trust)
     db.insert_row("guard_sources", {"id": src.id, "session_id": session.id, "created_at": db.now_iso(),
                                     "origin": origin, "trust": trust.value, "sha256": src.sha256,
-                                    "preview": ex["visible"][:600], "hidden_text": src.hidden_text})
+                                    "preview": "" if session.repository_mode else ex["visible"][:600],
+                                    "hidden_text": "" if session.repository_mode else src.hidden_text})
     audit.append("CONTENT_INGESTED", session.id, {"source_id": src.id, "origin": origin, "trust": trust.value,
                                                   "sha256": src.sha256, "hidden_segments": len(ex["hidden"])})
     if raised:
@@ -53,7 +54,7 @@ def register_source(session: Session, origin: str, raw: str, trust: Trust, scan:
         audit.append("INJECTION_DETECTED", session.id, {
             "source_id": src.id, "origin": origin,
             "rules": sorted({f.rule_id for f in findings}),
-            "spans": [f.span.get("text", "")[:200] for f in findings if f.span][:5]})
+            "spans": [] if session.repository_mode else [f.span.get("text", "")[:200] for f in findings if f.span][:5]})
     return src
 
 

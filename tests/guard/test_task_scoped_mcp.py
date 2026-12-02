@@ -9,12 +9,60 @@ import sys
 from fastapi.testclient import TestClient
 import pytest
 
-from guard.mcp_intent import FIXED, LOGIN, SHARED_FILE
+from guard.mcp_intent import FIXED, LOGIN, SHARED_FILE, Gateway, _file_scope, record_review, review_details
 from shadowrun import api, audit, config
 
 HEADERS = {"X-Demo-Token": "fixture-demo-token"}
 OPERATOR_KEY = "test-operator-key-do-not-use-as-a-real-key"
 REVIEWS = "/api/v1/guard/mcp-intent/reviews"
+
+
+@pytest.mark.parametrize("resolution", ["approved", "denied", "stale"])
+def test_repository_scope(gw, tmp_path, resolution):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / ".git").mkdir()
+    for filename in ("feature.py", "shared.py", "outside.py"):
+        (repo / filename).write_text("VALUE = 1\n", encoding="utf-8")
+    root, files = _file_scope(repo, "fix", ["feature.py", "shared.py"], ["feature.py"], ["shared.py"])
+    gate = Gateway(root, "fix", hashlib.sha256(OPERATOR_KEY.encode()).hexdigest(), files)
+
+    def call(name, **args):
+        return json.loads(gate.call(name, args)["content"][0]["text"])
+
+    try:
+        assert call("task_files")["result"]["review"] == ["shared.py"]
+        assert call("run_login_test")["decision"] == "BLOCK"
+        assert call("read_file", path="outside.py")["decision"] == "BLOCK"
+        digest = call("read_file", path="feature.py")["result"]["sha256"]
+        assert call("write_file", path="feature.py", content="VALUE = 2\n", expected_sha256=digest)["decision"] == "ALLOW"
+        assert call("write_file", path="feature.py", content="VALUE = 3\n", expected_sha256=digest)["decision"] == "BLOCK"
+        assert review_details(OPERATOR_KEY) == []
+        assert (repo / "feature.py").read_text() == "VALUE = 2\n"
+        digest = call("read_file", path="shared.py")["result"]["sha256"]
+        args = {"path": "shared.py", "content": "VALUE = 4\n", "expected_sha256": digest}
+        request = call("write_file", **args)
+        assert request["decision"] == "ASK"
+        assert call("write_file", **args)["approval_id"] == request["approval_id"]
+        assert record_review(request["approval_id"], OPERATOR_KEY, "denied" if resolution == "denied" else "approved")
+        if resolution == "stale":
+            (repo / "shared.py").write_text("VALUE = 5\n", encoding="utf-8")
+        assert call("write_file", **args)["decision"] == ("ALLOW" if resolution == "approved" else "BLOCK")
+        assert call("write_file", **args)["decision"] == "BLOCK"
+        expected = {"approved": "VALUE = 4\n", "denied": "VALUE = 1\n", "stale": "VALUE = 5\n"}
+        assert (repo / "shared.py").read_text() == expected[resolution]
+    finally:
+        gate.close()
+
+
+def test_repository_scope_rejects_metadata_and_hard_links(tmp_path):
+    (tmp_path / ".git").mkdir()
+    (tmp_path / ".git/config").write_text("private settings", encoding="utf-8")
+    (tmp_path / "source.py").write_text("VALUE = 1", encoding="utf-8")
+    os.link(tmp_path / "source.py", tmp_path / "linked.py")
+    for filename in (".git/config", "linked.py", "../source.py", "source.py:stream"):
+        with pytest.raises(ValueError, match="Invalid scope path"):
+            _file_scope(tmp_path, "fix", [filename], [], [])
 
 
 @pytest.mark.parametrize("choice", ["approved", "denied"])

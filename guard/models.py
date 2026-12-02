@@ -48,6 +48,7 @@ class ToolCall(BaseModel):
     session_id: str
     tool: str
     args: dict[str, Any] = Field(default_factory=dict)
+    expected_digest: str | None = Field(default=None, exclude=True)
     ts: float = Field(default_factory=time.time)
 
 
@@ -70,6 +71,7 @@ class Session(BaseModel):
     guard_on: bool = True
     task: str = ""
     workspace: Path | None = Field(default=None, exclude=True)
+    repository_mode: bool = Field(default=False, exclude=True)
     taint: Trust = Trust.trusted
     sources: list[Source] = Field(default_factory=list)
     history: list[dict] = Field(default_factory=list)     # [{tool, tool_class, path_class, decision, ts}]

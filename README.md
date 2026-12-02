@@ -92,6 +92,10 @@ On macOS or Linux, point `command` to the checkout’s `.venv/bin/python`. Open 
 
 Use `--mode fix` to allow the two routine login-file edits in scope. Use `--mode investigate` to begin with reads and the fixed check. Keep the jury exercise on the Shadow-Run tools and use a client environment with direct writes disabled.
 
+### Use the Intent Firewall on a real checkout
+
+For an actual coding task, use [repository mode](docs/codex-workspace.md). It exposes only the files you list, requires an up-to-date file hash for edits, and pauses review-designated changes for the operator. The disposable login demo below remains available.
+
 ## Jury walkthrough
 
 Open [Intent Firewall](http://127.0.0.1:8000/guard/intent-demo). Under **Live MCP reviews**, paste **line 1** in **Operator key**.

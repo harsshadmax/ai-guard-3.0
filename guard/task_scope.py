@@ -1,6 +1,7 @@
 """Task authorization for a trusted in-process host using the demo tools."""
 import threading
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
@@ -16,15 +17,24 @@ LOGIN_TEST = "pytest tests/test_login.py"
 Mode = Literal["investigate", "fix"]
 
 
+@dataclass(frozen=True)
+class FileScope:
+    read: frozenset[str]
+    write: frozenset[str]
+    review: frozenset[str]
+
+
 class TaskScope:
     """One task and its decisions. Only the host owns this object."""
 
-    def __init__(self, mode: Mode, ttl_seconds: float, workspace: Path | None = None):
+    def __init__(self, mode: Mode, ttl_seconds: float, workspace: Path | None = None,
+                 files: FileScope | None = None):
         if mode not in ("investigate", "fix") or ttl_seconds <= 0:
             raise ValueError("Expected investigate or fix and a positive task lifetime")
         self.id = new_id("task")
         self.mode = mode
         self.workspace = workspace
+        self.files = files
         self.expires_at = time.monotonic() + ttl_seconds
         self.closed = False
         self.grants: set[str] = set()
@@ -37,6 +47,9 @@ class TaskScope:
 
     @property
     def summary(self) -> str:
+        if self.files is not None:
+            return (f"Read {len(self.files.read)} approved files, edit {len(self.files.write)} files in scope, "
+                    f"and ask before editing {len(self.files.review)} designated files.")
         actions = "Read and edit" if self.mode == "fix" else "Read"
         return f"{actions} the two login files and run the simulated login test."
 
@@ -45,7 +58,7 @@ class TaskScope:
             return "BLOCK", "This task is closed or expired.", None
         if spec.server != "builtin":
             return "BLOCK", "This task only authorizes built-in demo tools.", None
-        if call.tool == "run_command" and call.args == {"command": LOGIN_TEST}:
+        if self.files is None and call.tool == "run_command" and call.args == {"command": LOGIN_TEST}:
             return "ALLOW", "", None
         if call.tool not in ("read_file", "write_file"):
             return "BLOCK", "This operation is outside the authorized task.", None
@@ -55,12 +68,14 @@ class TaskScope:
         target, resource = resolve(call.args["path"], self.workspace)
         if target is None or resource != call.args["path"]:
             return "BLOCK", "Use a canonical file path in the task workspace.", None
-        if call.tool == "read_file" and resource in LOGIN_FILES:
+        readable = self.files.read if self.files else LOGIN_FILES
+        writable = self.files.write if self.files else LOGIN_FILES if self.mode == "fix" else frozenset()
+        reviewable = self.files.review if self.files else LOGIN_FILES | {SHARED_FILE}
+        if call.tool == "read_file" and resource in readable:
             return "ALLOW", "", None
-        if call.tool == "write_file" and (resource in self.grants or
-                                          (self.mode == "fix" and resource in LOGIN_FILES)):
+        if call.tool == "write_file" and (resource in self.grants or resource in writable):
             return "ALLOW", "", None
-        if call.tool == "write_file" and resource in LOGIN_FILES | {SHARED_FILE}:
+        if call.tool == "write_file" and resource in reviewable:
             if resource in self.denied:
                 return "BLOCK", "The user declined this file edit for the task.", None
             if verdict.decision == "ASK":
@@ -86,16 +101,19 @@ class TaskScope:
 class TaskController:
     """Trusted host API. Keep the controller and its session off agent-facing routes."""
 
-    def __init__(self, mode: Mode, *, ttl_seconds: float = 600, workspace: Path | None = None):
-        self.scope = TaskScope(mode, ttl_seconds, workspace)
+    def __init__(self, mode: Mode, *, ttl_seconds: float = 600, workspace: Path | None = None,
+                 files: FileScope | None = None):
+        self.scope = TaskScope(mode, ttl_seconds, workspace, files)
         self._lock = threading.RLock()
         self.session = provenance.new_session(register=False, role="developer",
-                                              agent_id="intent-demo", task=self.scope.summary, workspace=workspace)
+                                              agent_id="intent-workspace" if files else "intent-demo",
+                                              task=self.scope.summary, workspace=workspace,
+                                              repository_mode=files is not None)
         audit.append("TASK_SCOPE_STARTED", self.session.id, {"task_id": self.scope.id, "mode": mode})
 
-    def submit(self, tool: str, **args):
+    def submit(self, tool: str, *, expected_digest: str | None = None, **args):
         with self._lock:
-            call = ToolCall(session_id=self.session.id, tool=tool, args=args)
+            call = ToolCall(session_id=self.session.id, tool=tool, args=args, expected_digest=expected_digest)
             return engine.guard(call, self.session, task_scope=self.scope)
 
     def review(self, request_id: str, approve: bool, *, once: bool = False):
@@ -117,7 +135,8 @@ class TaskController:
                 if spec is None or baseline.decision != "ALLOW":
                     return baseline
                 self.scope.grants.add(resource)
-                resumed = ToolCall(session_id=self.session.id, tool=call.tool, args=call.args)
+                resumed = ToolCall(session_id=self.session.id, tool=call.tool, args=call.args,
+                                   expected_digest=call.expected_digest)
                 try:
                     return engine.guard(resumed, self.session, task_scope=self.scope)
                 finally:

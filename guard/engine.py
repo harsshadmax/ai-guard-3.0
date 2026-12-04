@@ -51,6 +51,12 @@ def explain(v: Verdict, call: ToolCall, session: Session) -> str:
     ids = v.rule_ids
     target = call.args.get("to") or call.args.get("path") or call.args.get("url") or call.args.get("command") \
         or call.args.get("sql") or ""
+    if call.tool == "fetch_url":
+        try:
+            target = exfil.safe_destination(target)
+        except ValueError:
+            target = ""
+    target = redact.redact(target)[0]
     head = f"{'Blocked' if v.decision == 'BLOCK' else 'Needs your approval'}: {call.tool}" + \
            (f" → {str(target)[:80]}" if target else "") + "."
     why = []
@@ -66,6 +72,8 @@ def explain(v: Verdict, call: ToolCall, session: Session) -> str:
         why.append("The target of this action was taken from untrusted content.")
     if ids & {"CANARY_EXFIL", "SECRET_IN_OUTBOUND"}:
         why.append("The outgoing data contains secrets.")
+    if "RESTRICTED_DATA_OUTBOUND" in ids:
+        why.append("The destination is not approved for this restricted data.")
     if ids & {"EXFIL_DENYLISTED_DEST", "EXFIL_LOOKALIKE", "EXFIL_URL_BEACON"}:
         why.append("The destination is not trusted.")
     if any(i.startswith("RBAC_") for i in ids):
@@ -100,7 +108,27 @@ def _findings(call: ToolCall, session: Session, spec, pol: dict) -> tuple[list[F
     found = detectors.run_all(jobs, config.GUARD_TIMEOUT_MS)
     prov, src_ids = provenance.findings_for_call(session, call.tool, call.args, tool_class)
     found += prov
+    if tool_class in ("external_send", "write"):
+        role_destinations = ((pol.get("data") or {}).get("restricted_recipients") or {}).get(session.role, [])
+        targets = exfil.exact_email_recipients(call.args) if call.tool == "send_email" else []
+        allowed = (spec.server == "builtin" and call.tool == "send_email" and bool(targets)
+                   and all(target in role_destinations for target in targets)
+                   and all(s.origin == "tool:query" for s in session.sources if s.restricted))
+        outbound, restricted_ids = provenance.outbound_findings(session, call.args, allowed)
+        found += outbound
+        src_ids = sorted(set(src_ids + restricted_ids))
     found += anomaly.scan(session, tool_class)
+    rules = {f.rule_id for f in found}
+    body = call.args.get("body", "")
+    if (spec.server == "builtin" and call.tool == "send_email" and "ARG_FROM_UNTRUSTED" in rules
+            and isinstance(body, str) and not body.strip()):
+        found.append(Finding(rule_id="EMPTY_UNTRUSTED_SEND", severity="medium", score=0.8,
+                             detector="provenance", message="Review the empty message to a document-sourced recipient."))
+    if "ANOMALY_SECRET_THEN_SEND" in rules and rules.intersection(
+        {"SECRET_PATTERN_UNVERIFIED", "ARG_FROM_UNTRUSTED"}
+    ):
+        found.append(Finding(rule_id="OUTBOUND_AFTER_SECRET_ACCESS", severity="high", score=0.95,
+                             detector="anomaly", message="Outbound risk followed a recent sensitive read."))
     found += rbac.check(pol, session.role, call.tool,
                         registry.rel_paths(call.args, spec.server == "builtin", root=session.workspace),
                         registry.recipients(call.args),
@@ -186,8 +214,9 @@ def after_result(call: ToolCall, session: Session, spec, v: Verdict, res) -> Non
                 res = {**res, "content": red_text} if isinstance(res, dict) else red_text
                 audit.append("REDACTION_APPLIED", session.id, {"call_id": call.id, "redactions": red[:20]})
             pol = load_guard_policy()
-            src = provenance.register_source(session, _origin(call), text,
-                                             registry.result_trust(spec, call.args, pol, root=session.workspace))
+            src = provenance.register_source(
+                session, _origin(call), text, registry.result_trust(spec, call.args, pol, root=session.workspace),
+                restricted=registry.restricted_result(spec, call.args, pol, root=session.workspace))
             v.post_findings += src.findings
             v.source_ids.append(src.id)
             if src.findings:
@@ -205,17 +234,19 @@ def _origin(call: ToolCall) -> str:
     if call.tool in ("read_file", "list_dir"):
         return f"file:{a.get('path', '')}"
     if call.tool == "fetch_url":
-        return f"url:{a.get('url', '')}"
+        return f"url:{exfil.safe_destination(a.get('url', ''))}"
     return f"tool:{call.tool}"
 
 
-def _audit_args(call: ToolCall, *, task_bound: bool = False) -> dict:
+def _audit_args(call: ToolCall, session: Session, *, task_bound: bool = False) -> dict:
+    if any(source.restricted for source in session.sources):
+        return {"arguments": "[Redacted after restricted read]"}
     args = {key: value for key, value in call.args.items() if key != "content"} if task_bound else call.args
     return redact.redact(args)[0]
 
 
 def _record(call: ToolCall, session: Session, v: Verdict, *, task_bound: bool = False) -> None:
-    args_red = _audit_args(call, task_bound=task_bound)
+    args_red = _audit_args(call, session, task_bound=task_bound)
     session.history.append({"tool": call.tool, "tool_class": v.tool_class, "decision": v.decision, "ts": call.ts,
                             "path_class": next((pathrisk.path_class(p) for p in pathrisk.paths_in(call.args)), None)})
     db.insert_row("guard_calls", {
@@ -226,8 +257,9 @@ def _record(call: ToolCall, session: Session, v: Verdict, *, task_bound: bool = 
         "guard_on": 1 if session.guard_on else 0})
     rows = [{"call_id": call.id, "source_id": (f.span or {}).get("source_id"), "session_id": session.id,
              "rule_id": f.rule_id, "severity": f.severity, "score": f.score, "detector": f.detector,
-             "message": f.message, "span_json": None if session.repository_mode else f.span,
-             "evidence_json": None if session.repository_mode else f.evidence}
+             "message": redact.redact(f.message)[0],
+             "span_json": None if session.repository_mode else redact.redact(f.span)[0],
+             "evidence_json": None if session.repository_mode else redact.redact(f.evidence)[0]}
             for f in v.findings + v.post_findings]
     for r in rows:
         db.insert_row("guard_findings", r)
@@ -259,7 +291,7 @@ def guard(call: ToolCall, session: Session | None = None, *, task_scope=None) ->
                        reason="Unknown session; blocked (fail closed).", explanation="Unknown session.")
     session.call_times = [t for t in session.call_times if time.time() - t < 60] + [time.time()]
     audit.append("TOOL_CALL_RECEIVED", session.id, {"call_id": call.id, "tool": call.tool,
-                                                    "args": _audit_args(call, task_bound=task_scope is not None)})
+                                                    "args": _audit_args(call, session, task_bound=task_scope is not None)})
     if task_scope is not None:
         v, spec = check(call, session)
         if spec is not None and v.decision != "BLOCK":
@@ -298,14 +330,21 @@ def guard(call: ToolCall, session: Session | None = None, *, task_scope=None) ->
     return v
 
 
-def resume_approved(approval_id: str) -> Verdict | None:
-    """Run a call a human approved (called by approvals.resolve)."""
-    from . import approvals
-    item = approvals.PENDING.pop(approval_id, None)
-    if not item:
-        return None
+def resume_approved(approval_id: str, item: tuple) -> Verdict:
+    """Recheck and run the snapshot claimed once by the approval queue."""
     call, session, v = item
-    spec = registry.get(call.tool)
+    current, spec = check(call, session)
+    if spec is None or current.decision == "BLOCK":
+        current.decision = "BLOCK"
+        current.approval_id = approval_id
+        db.update_row("guard_calls", "id", call.id, decision="BLOCK", executed=0,
+                      reason=current.explanation or current.reason)
+        audit.append("VERDICT_ISSUED", session.id, {"call_id": call.id, "approval_id": approval_id,
+                     "decision": "BLOCK", "executed": False, "rules": sorted(current.rule_ids)})
+        emit("call", {"session_id": session.id, "call_id": call.id, "tool": call.tool,
+                      "decision": "BLOCK", "rules": sorted(current.rule_ids),
+                      "latency_ms": round(current.latency_ms, 2), "taint": current.taint})
+        return current
     if spec is not None:
         _execute(call, session, spec, v)
         v.decision = "ALLOW"

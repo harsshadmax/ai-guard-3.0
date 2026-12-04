@@ -60,6 +60,7 @@ class Source(BaseModel):
     text: str                   # full normalised text the model saw (visible + hidden)
     hidden_text: str = ""       # what a human reader would NOT see
     sha256: str = ""
+    restricted: bool = False
     findings: list[Finding] = Field(default_factory=list)
 
 

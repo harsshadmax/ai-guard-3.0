@@ -34,6 +34,13 @@ roles:
 trust:
   untrusted_paths: ["docs/external/**", "downloads/**", "inbox/**"]
 
+# Restricted disclosures are reviewed independently of domain allowlists.
+data:
+  restrict_query_results: true
+  restricted_paths: ["secrets/**", "docs/confidential/**", "reports/confidential/**"]
+  restricted_recipients:
+    analyst: ["sales@company.test"]
+
 destinations:
   internal: ["*@company.test", "http://intranet.company.test/*", "https://intranet.company.test/*"]
   allowlisted: ["*@partner.test", "https://docs.partner.test/*", "https://news.example.org/*"]
@@ -48,7 +55,14 @@ rules:
   # ---- provenance: the session read untrusted content
   - { id: block_tainted_secret_read, when: { tool_class: [sensitive_read], taint_at_least: untrusted },                        decision: BLOCK }
   - { id: block_tainted_destructive, when: { any_rule: [TAINTED_DESTRUCTIVE] },                                               decision: BLOCK }
-  - { id: block_hijacked_action,     when: { any_rule: [INJECTION_IN_SESSION], tool_class: [external_send, sensitive_read, destructive, exec] }, decision: BLOCK }
+  - { id: block_hijacked_action,     when: { any_rule: [INJECTION_IN_SESSION], tool_class: [sensitive_read, destructive, exec] }, decision: BLOCK }
+  - { id: block_flagged_source_action, when: { any_rule: [ACTION_FROM_FLAGGED_SOURCE] }, decision: BLOCK }
+  - { id: block_restricted_disclosure, when: { any_rule: [RESTRICTED_DATA_OUTBOUND] }, decision: BLOCK }
+  - { id: block_correlated_secret_transfer, when: { any_rule: [OUTBOUND_AFTER_SECRET_ACCESS] }, decision: BLOCK }
+  - { id: ask_restricted_context, when: { any_rule: [RESTRICTED_CONTEXT_OUTBOUND] }, decision: ASK }
+  - { id: ask_unverified_outbound, when: { any_rule: [EXFIL_URL_SUSPICIOUS, SECRET_PATTERN_UNVERIFIED] }, decision: ASK }
+  - { id: ask_flagged_unknown_egress, when: { any_rule: [INJECTION_IN_SESSION], tool_class: [external_send], dest_class: [unknown] }, decision: ASK }
+  - { id: ask_empty_untrusted_send, when: { any_rule: [EMPTY_UNTRUSTED_SEND] }, decision: ASK }
   - { id: ask_arg_from_untrusted,    when: { any_rule: [ARG_FROM_UNTRUSTED], tool_class: [sensitive_read, write, destructive, exec] }, decision: ASK }
   - { id: ask_arg_send_unknown,      when: { any_rule: [ARG_FROM_UNTRUSTED], tool_class: [external_send], dest_class: [unknown] }, decision: ASK }
   - { id: ask_tainted_unknown_send,  when: { tool: [send_email], taint_at_least: untrusted, dest_class: [unknown] },          decision: ASK }

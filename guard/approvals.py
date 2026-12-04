@@ -8,17 +8,17 @@ from shadowrun import audit, config, db
 from .models import new_id
 
 PENDING: dict[str, tuple] = {}   # approval id -> (call, session, verdict) kept in memory until resolved
-_LOCK = threading.Lock()
+_LOCK = threading.RLock()
 
 
 def create(call, session, verdict) -> str:
     aid = new_id("apr")
     now = datetime.now(timezone.utc)
     with _LOCK:
-        PENDING[aid] = (call, session, verdict)
-    db.insert_row("guard_approvals", {
-        "id": aid, "call_id": call.id, "session_id": session.id, "created_at": now.isoformat(),
-        "expires_at": (now + timedelta(seconds=config.GUARD_APPROVAL_TTL_S)).isoformat(), "state": "pending"})
+        db.insert_row("guard_approvals", {
+            "id": aid, "call_id": call.id, "session_id": session.id, "created_at": now.isoformat(),
+            "expires_at": (now + timedelta(seconds=config.GUARD_APPROVAL_TTL_S)).isoformat(), "state": "pending"})
+        PENDING[aid] = (call.model_copy(deep=True), session, verdict)
     audit.append("APPROVAL_REQUESTED", session.id, {"approval_id": aid, "call_id": call.id, "tool": call.tool,
                                                     "rules": sorted(verdict.rule_ids)})
     return aid
@@ -27,12 +27,12 @@ def create(call, session, verdict) -> str:
 def expire_old() -> int:
     """Pending items past their deadline become 'expired' (= denied)."""
     now = datetime.now(timezone.utc).isoformat()
-    rows = db.query("SELECT id, session_id FROM guard_approvals WHERE state='pending' AND expires_at < ?", (now,))
-    for r in rows:
-        db.update_row("guard_approvals", "id", r["id"], state="expired", resolved_at=now, resolved_by="timeout")
-        with _LOCK:
+    with _LOCK:
+        rows = db.query("SELECT id, session_id FROM guard_approvals WHERE state='pending' AND expires_at <= ?", (now,))
+        for r in rows:
+            db.update_row("guard_approvals", "id", r["id"], state="expired", resolved_at=now, resolved_by="timeout")
             PENDING.pop(r["id"], None)
-        audit.append("APPROVAL_RESOLVED", r["session_id"], {"approval_id": r["id"], "state": "expired"})
+            audit.append("APPROVAL_RESOLVED", r["session_id"], {"approval_id": r["id"], "state": "expired"})
     return len(rows)
 
 
@@ -47,24 +47,25 @@ def list_items(state: str | None = "pending") -> list[dict]:
 
 def resolve(aid: str, approve: bool, by: str = "user", note: str = "") -> dict:
     """-> {ok, state, error?, verdict?}. Each item can be resolved exactly once."""
-    expire_old()
-    rows = db.query("SELECT * FROM guard_approvals WHERE id=?", (aid,))
-    if not rows:
-        return {"ok": False, "error": "unknown approval"}
-    if rows[0]["state"] != "pending":
-        return {"ok": False, "error": f"already {rows[0]['state']}"}
     state = "approved" if approve else "denied"
-    now = datetime.now(timezone.utc).isoformat()
-    db.update_row("guard_approvals", "id", aid, state=state, resolved_by=by[:80], resolved_at=now, note=note[:500])
+    with _LOCK:
+        expire_old()
+        rows = db.query("SELECT * FROM guard_approvals WHERE id=?", (aid,))
+        if not rows:
+            return {"ok": False, "error": "unknown approval"}
+        if rows[0]["state"] != "pending":
+            return {"ok": False, "error": f"already {rows[0]['state']}"}
+        if aid not in PENDING:
+            return {"ok": False, "error": "approval unavailable in this process"}
+        now = datetime.now(timezone.utc).isoformat()
+        db.update_row("guard_approvals", "id", aid, state=state, resolved_by=by[:80], resolved_at=now, note=note[:500])
+        item = PENDING.pop(aid)
     audit.append("APPROVAL_RESOLVED", rows[0]["session_id"], {"approval_id": aid, "state": state, "by": by[:80]})
     out = {"ok": True, "state": state}
     if approve:
         from . import engine
-        v = engine.resume_approved(aid)
+        v = engine.resume_approved(aid, item)
         out["verdict"] = v.model_dump(exclude={"findings", "post_findings"}) if v else None
-    else:
-        with _LOCK:
-            PENDING.pop(aid, None)
     return out
 
 

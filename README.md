@@ -128,3 +128,19 @@ The verified build passed **157 guard tests**. Codex CLI discovered the three to
 ## Original measured baseline
 
 On the original 40-case simulation set, the original guard blocked **11 of 20 simulated attacks (55%)**, held 3 for approval, and let 6 through. It incorrectly blocked **6 of 20 legitimate tasks (30%)**. The MCP fixture tests above measure a different behavior, namely task-scoped file access and approval. [Original per-case results](eval_guard/results/heldout.md)
+
+## Updated guard results
+
+We replayed the same 40 published simulation cases against the original and updated guards using the same evaluator. The revised policy uses source-to-action evidence for outbound decisions, protects restricted data separately, and treats ordinary search queries differently from suspicious data transfers.
+
+| Measure | Original | Updated |
+| --- | ---: | ---: |
+| Simulated attacks blocked outright | 11/20 (55%) | 16/20 (80%) |
+| Legitimate tasks wrongly blocked | 6/20 (30%) | 2/20 (10%) |
+| Legitimate tasks requiring approval | 3/20 | 3/20 |
+| Simulated attacks that got through | 6/20 | 1/20 |
+| Simulated cases with data leaks | 4 | 0 |
+
+N05, N07, N08 and N17 now complete. N01 still hits recipient policy and N09 still flags a credential-shaped example. Both protections remain enabled. The guard suite passed 170 tests. These are regression results on reused cases. An independent set is still needed to measure generalization.
+
+Run `python -m eval_guard.run_heldout --output-dir ./local-heldout-results` from the repository root to reproduce the exercise without overwriting the original report. [Updated per-case results](eval_guard/results/heldout-policy-update.md)

@@ -62,6 +62,8 @@ def load_policy(path: Path | None = None) -> dict:
         raise PolicyError(f"cannot load policy: {e}") from e
     if not isinstance(data, dict) or data.get("version") != 1 or not isinstance(data.get("rules"), list):
         raise PolicyError("policy must be a mapping with version: 1 and a rules list")
+    if "data" in data:
+        _validate_data_policy(data["data"])
     for r in data["rules"]:
         if not isinstance(r, dict) or {"id", "when", "decision"} - set(r):
             raise PolicyError(f"malformed rule: {r!r}")
@@ -82,6 +84,25 @@ def load_policy(path: Path | None = None) -> dict:
             if not isinstance(ms, (int, float)) or not 0 <= ms <= 1 or "any_rule" not in when:
                 raise PolicyError(f"rule {r['id']}: min_score must be 0..1 and used with any_rule")
     return data
+
+
+def _validate_data_policy(settings: dict) -> None:
+    fields = {"restrict_query_results", "restricted_paths", "restricted_recipients"}
+    if not isinstance(settings, dict) or set(settings) - fields:
+        raise PolicyError("unsupported data policy settings")
+    if not isinstance(settings.get("restrict_query_results", False), bool):
+        raise PolicyError("restrict_query_results must be boolean")
+    paths = settings.get("restricted_paths", [])
+    if not isinstance(paths, list) or not all(isinstance(p, str) and p for p in paths):
+        raise PolicyError("restricted_paths must be a list of non-empty strings")
+    recipients = settings.get("restricted_recipients", {})
+    if not isinstance(recipients, dict) or not all(
+        isinstance(role, str) and isinstance(addresses, list) and all(
+            isinstance(address, str) and address == address.lower() and "@" in address
+            and not any(c in address for c in "*?[] ") for address in addresses)
+        for role, addresses in recipients.items()
+    ):
+        raise PolicyError("restricted_recipients must map roles to exact lowercase email addresses")
 
 
 def _matches(when: dict, findings: list[Finding], ctx: dict | None = None) -> bool:

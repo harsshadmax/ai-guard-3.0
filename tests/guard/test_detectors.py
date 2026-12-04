@@ -134,7 +134,7 @@ def test_lookalike_and_beacon():
     fs = exfil.scan("send_email", {"to": "it@cornpany.test"}, POL)
     assert "EXFIL_LOOKALIKE" in {f.rule_id for f in fs}
     fs = exfil.scan("fetch_url", {"url": "https://x.test/a.png?d=" + "Q" * 40}, POL)
-    assert "EXFIL_URL_BEACON" in {f.rule_id for f in fs}
+    assert "EXFIL_URL_SUSPICIOUS" in {f.rule_id for f in fs}
     fs = exfil.scan("send_email", {"to": "a@company.test", "body": "![i](https://x.test/i.png?data=abcdefgh12)"}, POL)
     assert "EXFIL_URL_BEACON" in {f.rule_id for f in fs}
 

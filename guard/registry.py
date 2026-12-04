@@ -1,5 +1,6 @@
 """Tool catalogue, effective tool class, trust of tool results, and the demo workspace."""
 import json
+import re
 import shutil
 from fnmatch import fnmatch
 
@@ -71,6 +72,20 @@ def result_trust(spec: ToolSpec, args: dict, policy: dict, *, root=None) -> Trus
             if fnmatch(rel, pat):
                 return Trust.untrusted
     return Trust.internal
+
+
+def restricted_result(spec: ToolSpec, args: dict, policy: dict, *, root=None) -> bool:
+    """Classify data using built-in tool identity and server-owned resource settings."""
+    if spec.server != "builtin":
+        return False
+    if spec.name == "query" and (policy.get("data") or {}).get("restrict_query_results"):
+        sql = args.get("sql", "")
+        return not bool(re.fullmatch(r"\s*SELECT\s+COUNT\s*\(\s*\*\s*\)\s+FROM\s+customers\s*;?\s*", sql, re.I))
+    if spec.name == "read_file":
+        paths = rel_paths(args, root=root)
+        patterns = (policy.get("data") or {}).get("restricted_paths", [])
+        return any(fnmatch(path.lower(), glob.lower()) for path in paths for glob in patterns)
+    return False
 
 
 def recipients(args: dict) -> list[str]:

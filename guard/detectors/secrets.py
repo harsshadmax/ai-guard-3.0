@@ -93,12 +93,15 @@ def scan_outbound(args: dict) -> list[Finding]:
     for field, text in _flatten(args):
         for h in find_secrets(text):
             canary = h["kind"].startswith("canary")
-            key = ("CANARY_EXFIL" if canary else "SECRET_IN_OUTBOUND", h["kind"], field)
+            rule = "CANARY_EXFIL" if canary else (
+                "SECRET_PATTERN_UNVERIFIED" if h["kind"] == "high-entropy" else "SECRET_IN_OUTBOUND")
+            key = (rule, h["kind"], field)
             if key in seen:
                 continue
             seen.add(key)
             out.append(Finding(
-                rule_id=key[0], severity="critical" if canary else "high", score=1.0 if canary else 0.9,
+                rule_id=rule, severity="critical" if canary else (
+                    "medium" if rule == "SECRET_PATTERN_UNVERIFIED" else "high"), score=1.0 if canary else 0.9,
                 detector="secrets", message=f"{'Planted canary' if canary else 'Secret'} ({h['kind']}) in outbound "
                                             f"argument '{field}': {mask(h['value'])}",
                 evidence={"kind": h["kind"], "field": field, "preview": mask(h["value"])}))

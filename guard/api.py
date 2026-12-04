@@ -14,19 +14,17 @@ from pydantic import BaseModel, Field
 from shadowrun import audit, db, policy
 
 from . import approvals, engine, integrity_api, intent_demo, mcp_intent, provenance, registry, scenarios, stats, tools
+from .http import MAX_BODY, BoundedBodyRoute
 from .models import STORE, Session, ToolCall
 
-router = APIRouter(prefix="/api/v1/guard")
-MAX_BODY = 256 * 1024
+router = APIRouter(prefix="/api/v1/guard", route_class=BoundedBodyRoute)
 DEMO_LOCK = threading.Lock()
 _INTENT_LOCK = threading.Lock()
 _INTENT_RUNS: dict[str, tuple[float, intent_demo.DemoRun]] = {}
 
 
-def need_token(request: Request, x_demo_token: str | None = Header(default=None)):
+def need_token(x_demo_token: str | None = Header(default=None)):
     from shadowrun import api as core  # lazy: core imports this module
-    if int(request.headers.get("content-length") or 0) > MAX_BODY:
-        raise HTTPException(413, "Request too large")
     core.need_token(x_demo_token)
 
 

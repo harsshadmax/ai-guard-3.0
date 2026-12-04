@@ -9,14 +9,14 @@
   <button id="intent-start" class="btn primary" type="button">Run login fix</button>
   <p id="intent-error" class="error" role="alert" hidden></p>
   <div id="intent-results" hidden>
-    <h2>Login fix</h2>
+    <h2 id="intent-result-heading" tabindex="-1">Login fix</h2>
     <p id="intent-scope" class="muted"></p>
     <p id="intent-routine-summary" role="status"></p>
     <ol id="intent-routine" class="tx"></ol>
     <h2>Shared-file edit</h2>
     <p id="intent-baseline" class="muted"></p>
     <p id="intent-review-state" role="status"></p>
-    <div id="intent-review" class="row-btns" hidden>
+    <div id="intent-review" class="row-btns" role="group" aria-label="Shared-file edit decision" hidden>
       <button id="intent-approve" class="btn primary" type="button">Approve</button>
       <button id="intent-deny" class="btn ghost" type="button">Deny</button>
     </div>
@@ -28,7 +28,7 @@
     <label class="grow">Operator key <input id="mcp-intent-key" type="password" autocomplete="off" required></label>
     <button class="btn ghost" type="submit">Load MCP reviews</button>
   </form>
-  <p id="mcp-intent-status" role="status"></p>
+  <p id="mcp-intent-status" role="status" tabindex="-1"></p>
   <div id="mcp-intent-items"></div>
 </section>
 {% endblock %}

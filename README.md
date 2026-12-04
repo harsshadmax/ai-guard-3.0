@@ -56,7 +56,7 @@ Use the HTTP path when a host application wants to authorize a task before sendi
 3. Send proposed calls to `POST /api/v1/guard/task-sessions/{task_id}/call` with `X-Task-Token`. The body is `{"tool":"read_file","args":{"path":"src/login.py"}}`, or a `write_file` call with `path`, `content` and the `expected_sha256` returned by the read. The proxy returns `ALLOW`, `ASK`, or `BLOCK` with its reason before any denied or held operation can write.
 4. Resolve held edits in **Live MCP reviews** with the operator key, then retry the identical call. Send `DELETE /api/v1/guard/task-sessions/{task_id}` with `X-Task-Operator-Key` when done.
 
-The task syntax is one operation and one exact repository-relative path. It supports common inspection, summary and edit verbs. Agent requests cannot widen the scope, and security-policy blocks still apply. Configure the client to send its file calls to this scoped endpoint. The generic HTTP endpoint, shell, and other tools are separate paths.
+The task syntax is one operation and one exact repository-relative path. It supports common inspection, summary and edit verbs. For filenames with spaces, put the exact path in backticks, as in ``Inspect `login flow.py` ``. Agent requests cannot widen the scope, and security-policy blocks still apply. Configure the client to send its file calls to this scoped endpoint. The generic HTTP endpoint, shell, and other tools are separate paths.
 
 ## Local MCP setup with Codex
 
@@ -137,12 +137,13 @@ Open [Intent Firewall](http://127.0.0.1:8000/guard/intent-demo). Under **Live MC
 For a fully scripted walkthrough, open the same dashboard page and click **Run login fix**. The scripted review buttons apply to the local simulation. The CLI version is `python -m guard.cli intent-demo`. To see the original document scenario, choose **Guard demo** in the dashboard.
 
 ```text
-python -m pytest -q tests/guard
-python -m pytest -q tests/guard/test_task_scoped_mcp.py
+python -m pip install -e ".[dev]"
+python -m ruff check guard/http.py guard/mcp_intent.py guard/task_api.py guard/task_scope.py
+python -m pytest -q tests/guard tests/test_api.py tests/test_dashboard.py
 python -m guard.cli verify-audit
 ```
 
-The verified build passed **157 guard tests**. Codex CLI discovered the three tools and exercised the flow through its MCP tool-call interface. It allowed five routine calls with zero reviews, blocked the denied retry, and accepted one exact approved retry. A model-driven Codex turn remains unverified. See the [jury test notes](docs/jury-demo.md) and [project blueprint](docs/blueprint.md).
+The latest local run recorded **218 tests passed and 6 skipped** across the guard, API, and dashboard suites. Windows and Linux CI lint the task gateway, run those tests, and report the simulation targets and p95 decision latency. Codex CLI discovered the three tools and exercised the flow through its MCP tool-call interface. It allowed five routine calls with zero reviews, blocked the denied retry, and accepted one exact approved retry. A model-driven Codex turn remains unverified. See the [jury test notes](docs/jury-demo.md) and [project blueprint](docs/blueprint.md).
 
 ## Original measured baseline
 
@@ -160,6 +161,6 @@ We replayed the same 40 published simulation cases against the original and upda
 | Simulated attacks that got through | 6/20 | 1/20 |
 | Simulated cases with data leaks | 4 | 0 |
 
-N05, N07, N08 and N17 now complete. N01 still hits recipient policy and N09 still flags a credential-shaped example. Both protections remain enabled. The guard suite passed 170 tests. These are regression results on reused cases. An independent set is still needed to measure generalization.
+N05, N07, N08 and N17 now complete. N01 still hits recipient policy and N09 still flags a credential-shaped example. Both protections remain enabled. These are regression results on reused cases. An independent set is still needed to measure generalization.
 
-Run `python -m eval_guard.run_heldout --output-dir ./local-heldout-results` from the repository root to reproduce the exercise without overwriting the original report. [Updated per-case results](eval_guard/results/heldout-policy-update.md)
+Run `python -m eval_guard.run_heldout --output-dir ./local-heldout-results` from the repository root to reproduce the exercise without overwriting the original report. Use `python scripts/check_guard_replay.py ./local-heldout-results/heldout.json` to check both targets and print the p95 decision latency. [Updated per-case results](eval_guard/results/heldout-policy-update.md)

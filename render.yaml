@@ -1,0 +1,8 @@
+services:
+  - type: web
+    name: shadow-run-jury-demo
+    runtime: static
+    branch: render-jury-demo
+    buildCommand: cp dashboard/static/app.css jury-demo/app.css
+    staticPublishPath: ./jury-demo
+    autoDeployTrigger: "off"

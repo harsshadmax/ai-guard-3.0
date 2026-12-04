@@ -1,4 +1,4 @@
-"""Build the six simulated packages into packages/dist/ WITHOUT running any package code on the host
+"""Build the checked-in simulated packages into packages/dist/ WITHOUT running any package code on the host
 (sdists and wheels are assembled by hand; `python -m build` would execute setup.py).
 Fails if a benign fixture contains payload markers or a fixture lacks the SIMULATED header."""
 import hashlib

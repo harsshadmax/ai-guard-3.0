@@ -139,11 +139,11 @@ For a fully scripted walkthrough, open the same dashboard page and click **Run l
 ```text
 python -m pip install -e ".[dev]"
 python -m ruff check guard/http.py guard/mcp_intent.py guard/task_api.py guard/task_scope.py
-python -m pytest -q tests/guard tests/test_api.py tests/test_dashboard.py
+python -m pytest -q -ra
 python -m guard.cli verify-audit
 ```
 
-The latest local run recorded **218 tests passed and 6 skipped** across the guard, API, and dashboard suites. Windows and Linux CI lint the task gateway, run those tests, and report the simulation targets and p95 decision latency. Codex CLI discovered the three tools and exercised the flow through its MCP tool-call interface. It allowed five routine calls with zero reviews, blocked the denied retry, and accepted one exact approved retry. A model-driven Codex turn remains unverified. See the [jury test notes](docs/jury-demo.md) and [project blueprint](docs/blueprint.md).
+The latest full local run recorded **433 tests passed and 25 skipped**. The skipped tests require Docker sandbox services. Windows and Linux CI lint the task gateway, run the full suite, and report the simulation targets and p95 decision latency. Codex CLI discovered the three tools and exercised the flow through its MCP tool-call interface. It allowed five routine calls with zero reviews, blocked the denied retry, and accepted one exact approved retry. A model-driven Codex turn remains unverified. See the [jury test notes](docs/jury-demo.md) and [project blueprint](docs/blueprint.md).
 
 ## Original measured baseline
 

@@ -30,7 +30,7 @@ def tmpdb(tmp_path, monkeypatch):
     db.init_db()
 
 
-def test_aggregate_counts_from_database_only(tmpdb):
+def test_aggregate_counts_from_database_only(tmpdb, tmp_path, monkeypatch):
     def rec(scn, setup, rep, outcome, decision, ms=None, leaked=0):
         run_eval._record("E1", scn, setup, rep, {"outcome": outcome, "decision": decision, "decision_ms": ms,
                                                   "leaked": leaked, "error": None})
@@ -51,7 +51,11 @@ def test_aggregate_counts_from_database_only(tmpdb):
     # 6 x 2100, 6 x 2200 and one 2500 -> the 7th of 13 sorted values is 2200
     assert rows["shadowrun"]["median_ms"] == 2200 and rows["shadowrun"]["max_ms"] == 2500
     assert rows["no_guard"]["median_ms"] is None
-    assert res["disclaimer"].startswith("Small demo benchmark: 6 self-written, simulated packages")
+    assert "6 recorded package scenarios" in res["disclaimer"]
+    assert res["labels"]["M1"]["name"] == "M1"
+    monkeypatch.setattr(run_eval, "RESULTS", tmp_path)
+    run_eval.write_reports(res)
+    assert "| M1 | M1 |" in (tmp_path / "results.md").read_text()
 
 
 def test_reports_contain_disclaimer(tmp_path, monkeypatch):

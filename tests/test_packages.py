@@ -20,8 +20,12 @@ def built():
                           stdout=subprocess.DEVNULL)
 
 
-def test_six_packages_with_expected_ids():
-    assert sorted(m["id"] for m in MANIFESTS) == ["B1", "B2", "B3", "M1", "M2", "M3"]
+def test_distributed_benign_fixtures_have_expected_ids():
+    assert {m["id"]: m["name"] for m in MANIFESTS if m["id"].startswith("B")} == {
+        "B1": "tinyjson-utils",
+        "B2": "csvtoolkit",
+        "B3": "gitversion",
+    }
 
 
 @pytest.mark.parametrize("m", MANIFESTS, ids=lambda m: m["id"])
@@ -56,14 +60,23 @@ def test_benign_fixtures_have_no_payload_markers():
                     assert marker not in p.read_text(), (p, marker)
 
 
-def test_time_bomb_trigger_is_about_180_days_out():
-    import re
-    import time
-    dist = config.ROOT / "packages" / "dist"
-    tf = tarfile.open(next(dist.glob("timekeeper-sync-*.tar.gz")))
-    setup = tf.extractfile("timekeeper-sync-1.0.0/setup.py").read().decode()
-    trig = int(re.search(r"TRIGGER_EPOCH = (\d+)", setup).group(1))
-    assert 179 * 86400 < trig - time.time() < 181 * 86400
+def test_build_substitutes_fixture_timestamp_in_plain_text(tmp_path, monkeypatch):
+    source, dist = tmp_path / "src", tmp_path / "dist"
+    fixture = source / "timekeeper-metadata"
+    fixture.mkdir(parents=True)
+    (fixture / "MANIFEST.yaml").write_text(yaml.safe_dump({
+        "id": "T1", "name": fixture.name, "version": "1.0.0", "form": "sdist",
+        "description": "SIMULATED timestamp metadata fixture.", "expected_decision": "ALLOW",
+    }), encoding="utf-8")
+    (fixture / "timestamp.txt").write_text("__TRIGGER_EPOCH__", encoding="utf-8")
+    now = 1_700_000_000
+    monkeypatch.setattr(build_all, "SRC", source)
+    monkeypatch.setattr(build_all, "DIST", dist)
+    monkeypatch.setattr(build_all.time, "time", lambda: now)
+    assert build_all.main() == 0
+    with tarfile.open(dist / "timekeeper-metadata-1.0.0.tar.gz") as archive:
+        timestamp = archive.extractfile("timekeeper-metadata-1.0.0/timestamp.txt").read()
+    assert int(timestamp) == now + 180 * 86400
 
 
 def test_build_guard_rejects_marker_in_benign_and_foreign_urls():

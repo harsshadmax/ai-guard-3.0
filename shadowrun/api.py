@@ -303,4 +303,7 @@ from guard import ui as guard_ui  # noqa: E402
 
 app.include_router(guard_api.router)
 app.include_router(guard_ui.router)
+from guard.task_api import router as task_router
+
+app.include_router(task_router)
 app.mount("/static", StaticFiles(directory=str(config.ROOT / "dashboard" / "static")), name="static")

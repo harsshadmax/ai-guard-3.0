@@ -39,6 +39,17 @@ The diagram shows the task-scoped MCP path, where approving a review records con
 
 The jury gateway writes real files inside a disposable fixture directory. `run_login_test` is a fixed fixture check. It does not execute the submitted source or open a shell. The gateway covers the tools it exposes. Direct shell and file access, other MCP servers, and other client tools have their own policies.
 
+## Task-scoped HTTP proxy
+
+Use the HTTP path when a host application wants to authorize a task before sending tool calls. Set `SHADOWRUN_TASK_WORKSPACE` to the absolute path of the approved Git checkout and `SHADOWRUN_TASK_OPERATOR_SHA256` to the digest of the operator key described below. Start the dashboard on localhost. Keep the plaintext key with the operator.
+
+1. The trusted host sends `POST /api/v1/guard/task-sessions` with header `X-Task-Operator-Key` and a task such as `{"task":"Fix src/login.py"}`. Optional `read_paths` and `review_paths` explicitly list supporting files. Review paths must be among the authorized reads, and go through review even if they are the task target.
+2. The API returns an explicit read, write and review scope, plus a task ID and token. A request such as `Inspect src/login.py` grants read access. A vague request returns `ASK` for clarification and creates no session.
+3. Send proposed calls to `POST /api/v1/guard/task-sessions/{task_id}/call` with `X-Task-Token`. The body is `{"tool":"read_file","args":{"path":"src/login.py"}}`, or a `write_file` call with `path`, `content` and the `expected_sha256` returned by the read. The proxy returns `ALLOW`, `ASK`, or `BLOCK` with its reason before any denied or held operation can write.
+4. Resolve held edits in **Live MCP reviews** with the operator key, then retry the identical call. Send `DELETE /api/v1/guard/task-sessions/{task_id}` with `X-Task-Operator-Key` when done.
+
+The task syntax is one operation and one exact repository-relative path. It supports common inspection, summary and edit verbs. Agent requests cannot widen the scope, and security-policy blocks still apply. Configure the client to send its file calls to this scoped endpoint. The generic HTTP endpoint, shell, and other tools are separate paths.
+
 ## Local MCP setup with Codex
 
 You need **Python 3.10+**, Git, and a Codex client that supports local MCP. Run the dashboard and the gateway from the same checkout. The gateway runs on your laptop and does not require cloud hosting. The scripted dashboard demo can also run without a model sign-in.

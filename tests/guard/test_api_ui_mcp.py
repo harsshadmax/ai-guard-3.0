@@ -1,4 +1,5 @@
 """HTTP proxy, dashboard pages (XSS-safety), MCP stdio proxy, CLI."""
+import hashlib
 import json
 import re
 import sys
@@ -37,6 +38,72 @@ def test_proxy_end_to_end(client):
     assert r.json()["decision"] == "BLOCK" and "INJECTION_IN_SESSION" in r.json()["rules"]
     assert client.get("/api/v1/guard/sink").json() == []
     assert client.get("/api/v1/guard/audit/verify").json()["ok"]
+
+
+def test_http_scope_intercepts_before_execution(client, monkeypatch, tmp_path):
+    key = "test-only-task-operator-secret-0000000"
+    monkeypatch.setenv("SHADOWRUN_TASK_OPERATOR_SHA256", hashlib.sha256(key.encode()).hexdigest())
+    monkeypatch.setenv("SHADOWRUN_TASK_WORKSPACE", str(tmp_path))
+    (tmp_path / ".git").mkdir()
+    for path in ("login.py", "shared.py", "outside.py"):
+        (tmp_path / path).write_text("VALUE = 1\n", encoding="utf-8")
+    operator = {"X-Task-Operator-Key": key}
+    url = "/api/v1/guard/task-sessions"
+    assert client.post(url, json={"task": "Fix login.py"}).status_code == 401
+    vague = client.post(url, headers=operator, json={"task": "Fix login without touching anything else"}).json()
+    assert vague["decision"] == "ASK" and "task_id" not in vague
+    unsafe = client.post(url, headers=operator, json={"task": "Fix ../login.py"}).json()
+    assert unsafe["decision"] == "BLOCK" and "task_id" not in unsafe
+    body = {"task": "Fix login.py", "read_paths": ["shared.py"], "review_paths": ["shared.py"]}
+    for human, expected in (("denied", "BLOCK"), ("approved", "ALLOW")):
+        task = client.post(url, headers=operator, json=body).json()
+        assert task["scope"] == {"read": ["login.py", "shared.py"], "write": ["login.py"], "review": ["shared.py"]}
+        task_url = f"{url}/{task['task_id']}"
+        agent = {"X-Task-Token": task["task_token"]}
+
+        def tool(name, **args):
+            return client.post(task_url + "/call", headers=agent, json={"tool": name, "args": args}).json()
+
+        assert client.post(task_url + "/call", json={"tool": "read_file", "args": {"path": "login.py"}}).json()["decision"] == "BLOCK"
+        assert tool("read_file", path="outside.py")["decision"] == "BLOCK"
+        assert tool("run_login_test")["decision"] == "BLOCK"
+        login = tool("read_file", path="login.py")
+        write = tool("write_file", path="login.py", content="VALUE = 2\n", expected_sha256=login["result"]["sha256"])
+        assert write["decision"] == "ALLOW" and "approval_id" not in write
+        shared = tool("read_file", path="shared.py")
+        edit = {"path": "shared.py", "content": "VALUE = 3\n", "expected_sha256": shared["result"]["sha256"]}
+        held = tool("write_file", **edit)
+        assert held["decision"] == "ASK"
+        assert tool("write_file", **edit)["approval_id"] == held["approval_id"]
+        assert (tmp_path / "shared.py").read_text() == "VALUE = 1\n"
+        review = f"/api/v1/guard/mcp-intent/reviews/{held['approval_id']}"
+        assert client.post(review, headers=H, json={"decision": human, "key": key}).status_code == 200
+        assert tool("write_file", **edit)["decision"] == expected
+        assert tool("write_file", **edit)["decision"] == "BLOCK"
+        assert client.delete(task_url, headers=operator).json()["closed"]
+        assert tool("read_file", path="login.py")["decision"] == "BLOCK"
+    assert (tmp_path / "shared.py").read_text() == "VALUE = 3\n"
+    assert (tmp_path / "outside.py").read_text() == "VALUE = 1\n"
+
+
+def test_http_scope_inspect_does_not_grant_edit(client, monkeypatch, tmp_path):
+    key = "test-only-task-operator-secret-0000000"
+    monkeypatch.setenv("SHADOWRUN_TASK_OPERATOR_SHA256", hashlib.sha256(key.encode()).hexdigest())
+    monkeypatch.setenv("SHADOWRUN_TASK_WORKSPACE", str(tmp_path))
+    (tmp_path / ".git").mkdir()
+    (tmp_path / "login.py").write_text("pass\n", encoding="utf-8")
+    operator = {"X-Task-Operator-Key": key}
+    url = "/api/v1/guard/task-sessions"
+    task = client.post(url, headers=operator, json={"task": "Inspect login.py"}).json()
+    assert task["scope"]["write"] == []
+    task_url = f"{url}/{task['task_id']}"
+    access = {"X-Task-Token": task["task_token"]}
+    read = client.post(task_url + "/call", headers=access, json={"tool": "read_file", "args": {"path": "login.py"}}).json()
+    write = client.post(task_url + "/call", headers=access, json={"tool": "write_file", "args": {
+        "path": "login.py", "content": "# edited\n", "expected_sha256": read["result"]["sha256"]}}).json()
+    assert write["decision"] == "BLOCK"
+    assert (tmp_path / "login.py").read_text() == "pass\n"
+    assert client.delete(task_url, headers=operator).json()["closed"]
 
 
 def test_mutating_routes_need_the_token_and_limit_size(client):

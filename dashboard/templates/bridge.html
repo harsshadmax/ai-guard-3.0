@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Live MCP Dashboard · Shadow-Run</title>
+  <link rel="stylesheet" href="/bridge.css">
+  <script src="/bridge.js" defer></script>
+</head>
+<body>
+  <main>
+    <section class="intro">
+      <h1>Shadow-Run · Live MCP Dashboard</h1>
+      <p class="muted">Review tool calls from your local Codex session. After approval, Codex retries the original edit and your local guard rechecks it.</p>
+    </section>
+    <section class="card wide">
+      <form id="operator" class="whatif">
+        <label class="grow">Operator token <input id="operator-key" type="password" autocomplete="off" required></label>
+        <button class="btn primary" type="submit">Load live dashboard</button>
+        <button id="sign-out" class="btn ghost" type="button" hidden>Sign out</button>
+      </form>
+      <p id="status" role="status"></p>
+    </section>
+    <div id="dashboard" hidden>
+      <section class="card wide">
+        <h2>Pending reviews and outcomes</h2>
+        <div id="reviews" class="tx"></div>
+      </section>
+      <section class="card wide">
+        <h2>Live tool activity</h2>
+        <p id="totals" class="muted"></p>
+        <ol id="calls" class="tx"></ol>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
 import sys
 from tempfile import TemporaryDirectory
 import time
@@ -13,6 +14,7 @@ import time
 from shadowrun import audit, config, db
 
 from . import redact, workspace as worktree
+from .review_bridge import ReviewBridge
 from .task_scope import FileScope, LOGIN_TEST, SHARED_FILE, TaskController
 
 LOGIN = "src/login.py"
@@ -39,19 +41,23 @@ def review_details(key):
 
 
 def record_review(approval_id, key, decision):
+    return _record_review(approval_id, _digest(key), decision, "operator")
+
+
+def _record_review(approval_id, key_hash, decision, stage):
     if decision not in ("approved", "denied"):
         return False
     with closing(db.connect()) as conn, conn:
         cursor = conn.execute(
             "UPDATE guard_mcp_reviews SET state=? WHERE id=? AND key_hash=? AND expires>? AND state='pending'",
-            (decision, approval_id, _digest(key), time.time()),
+            (decision, approval_id, key_hash, time.time()),
         )
         if cursor.rowcount != 1:
             return False
         session_id = conn.execute("SELECT session_id FROM guard_mcp_reviews WHERE id=?",
                                   (approval_id,)).fetchone()["session_id"]
     audit.append("TASK_SCOPE_REVIEW_RESOLVED", session_id,
-                 {"request_id": approval_id, "state": decision, "stage": "operator"})
+                 {"request_id": approval_id, "state": decision, "stage": stage})
     return True
 
 
@@ -65,17 +71,19 @@ def _claim(approval_id):
 
 
 class Gateway:
-    """The MCP client can propose calls. Only the local operator can resolve reviews."""
+    """The MCP client proposes calls. The configured operator resolves reviews."""
 
-    def __init__(self, workspace, mode, operator_hash, files=None):
+    def __init__(self, workspace, mode, operator_hash, files=None, bridge=None):
         db.init_db()
         self.workspace = workspace
         self.host = TaskController(mode, workspace=workspace, files=files)
         self.files = files
         self.tool_args = TOOL_ARGS if files is None else {
             "task_files": (), "read_file": ("path",), "write_file": ("path", "content", "expected_sha256")}
-        self.operator_hash = operator_hash
+        self.bridge = bridge
+        self.operator_hash = secrets.token_hex(32) if bridge else operator_hash
         self.requests = {}
+        self.remote_reviews = {}
         self.upstream_writes = 0
         if files is not None:
             return
@@ -93,6 +101,13 @@ class Gateway:
                 "UPDATE guard_mcp_reviews SET state='closed' WHERE session_id=? AND state IN ('pending','approved')",
                 (self.host.session.id,),
             )
+        if self.bridge:
+            self.bridge.close()
+
+    def _remote_review(self, approval_id):
+        state = self.bridge.review(approval_id, *self.remote_reviews[approval_id])
+        if state in ("approved", "denied"):
+            _record_review(approval_id, self.operator_hash, state, "remote_operator")
 
     def _protected_review(self, path, args):
         approval_id, original = self.requests[path]
@@ -102,10 +117,15 @@ class Gateway:
         if not review or review[0]["expires"] <= time.time() or not self.host.scope.active:
             return self._response("BLOCK", "The held edit expired.")
         state = review[0]["state"]
+        if state == "pending" and self.bridge:
+            self._remote_review(approval_id)
+            state = db.query("SELECT state FROM guard_mcp_reviews WHERE id=?", (approval_id,))[0]["state"]
         if state == "pending":
             return self._response("ASK", "Waiting for operator review.", approval_id=approval_id)
         if state == "denied":
             self.host.review(approval_id, False, once=True)
+            if self.bridge:
+                self.bridge.finish(approval_id, "blocked")
             return self._response("BLOCK", "The operator denied this edit.")
         if state != "approved" or not _claim(approval_id):
             return self._response("BLOCK", "This approval is no longer available.")
@@ -114,6 +134,8 @@ class Gateway:
         if done:
             self.upstream_writes += 1
         db.update_row("guard_mcp_reviews", "id", approval_id, state="executed" if done else "stopped")
+        if self.bridge:
+            self.bridge.finish(approval_id, "executed" if done else "blocked")
         return self._response("ALLOW" if done else "BLOCK", "Held edit executed once." if done
                               else "The guard stopped the edit on recheck.", writes=self.upstream_writes)
 
@@ -123,6 +145,12 @@ class Gateway:
         return {"content": [{"type": "text", "text": json.dumps(data)}], "isError": decision != "ALLOW"}
 
     def call(self, name, args):
+        result = self._call(name, args)
+        if self.bridge and isinstance(name, str) and name in self.tool_args:
+            self.bridge.event(name, json.loads(result["content"][0]["text"])["decision"])
+        return result
+
+    def _call(self, name, args):
         expected = self.tool_args.get(name) if isinstance(name, str) else None
         if expected is None or not isinstance(args, dict) or args.keys() != set(expected):
             return self._response("BLOCK", "Unsupported tool or arguments.")
@@ -162,10 +190,15 @@ class Gateway:
                                         fromfile=path, tofile=path))
             preview = redact.redact_text(diff[:2400], entropy=True)[0]
             deadline = self.host.scope.pending[path][2]
+            expires = time.time() + max(0, deadline - time.monotonic())
             db.insert_row("guard_mcp_reviews", {"id": verdict.approval_id, "session_id": self.host.session.id,
                           "path": path, "preview": preview, "key_hash": self.operator_hash,
-                          "expires": time.time() + max(0, deadline - time.monotonic()), "state": "pending"})
+                          "expires": expires, "state": "pending"})
             self.requests[path] = (verdict.approval_id, dict(args))
+            if self.bridge:
+                # Repository diffs stay local. Only the disposable fixture shares its preview.
+                self.remote_reviews[verdict.approval_id] = (path, preview if self.files is None else "", expires)
+                self._remote_review(verdict.approval_id)
             return self._response("ASK", verdict.reason, approval_id=verdict.approval_id)
         if verdict.decision == "ASK":
             return self._response("ASK", verdict.explanation)
@@ -211,7 +244,7 @@ def serve(operator_hash, mode, *, workspace=None, read_paths=(), write_paths=(),
         root, files = _file_scope(workspace, mode, read_paths, write_paths, review_paths)
         directory_context = nullcontext(root)
     with directory_context as directory:
-        gateway = Gateway(Path(directory), mode, operator_hash, files)
+        gateway = Gateway(Path(directory), mode, operator_hash, files, bridge=ReviewBridge.from_env())
         try:
             initialized = False
             for line in sys.stdin:

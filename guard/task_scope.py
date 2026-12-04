@@ -1,6 +1,7 @@
 """Task authorization for a trusted in-process host using the demo tools."""
 import threading
 import time
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
@@ -8,6 +9,7 @@ from typing import Literal
 from shadowrun import audit
 
 from . import engine, provenance
+from . import workspace as worktree
 from .detectors.pathrisk import resolve
 from .models import ToolCall, new_id
 
@@ -22,6 +24,27 @@ class FileScope:
     read: frozenset[str]
     write: frozenset[str]
     review: frozenset[str]
+
+
+def build_file_scope(workspace: Path, mode: Mode, read_paths: Iterable[str],
+                     write_paths: Iterable[str], review_paths: Iterable[str]) -> tuple[Path, FileScope]:
+    """Validate an operator's file lists for a repository task."""
+    root = workspace.resolve()
+    if not root.is_dir() or not (root / ".git").exists():
+        raise ValueError("--workspace must point to an existing Git checkout.")
+    read = frozenset(read_paths)
+    write = frozenset(write_paths)
+    review = frozenset(review_paths)
+    if not read or (write | review) - read or write & review:
+        raise ValueError("List at least one read path. Edit and review paths must also be readable and must be disjoint.")
+    if mode == "investigate" and write:
+        raise ValueError("Investigate mode allows writes through review paths only.")
+    for path in sorted(read):
+        try:
+            worktree.checked_file(root, path)
+        except (ValueError, OSError) as error:
+            raise ValueError(f"Invalid scope path {path!r}: {error}") from error
+    return root, FileScope(read, write, review)
 
 
 class TaskScope:

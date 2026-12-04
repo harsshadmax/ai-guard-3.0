@@ -197,10 +197,13 @@
         approve.disabled = deny.disabled = false;
         start.disabled = Boolean(runId);
         $("#intent-results").hidden = false;
+        if (document.activeElement === document.body || document.activeElement === start) {
+          $("#intent-result-heading").focus();
+        }
       }, showIntentError);
     });
 
-    function sendReview(decision) {
+    function sendReview(decision, trigger) {
       if (!runId) return;
       approve.disabled = deny.disabled = true;
       error.hidden = true;
@@ -212,32 +215,43 @@
         state.textContent = message + (r.audit ? " Audit verified." : " Audit verification failed.");
         review.hidden = true;
         start.disabled = false;
-      }, function (e) { review.hidden = true; showIntentError(e); });
+        if (document.activeElement === document.body || document.activeElement === trigger) start.focus();
+      }, function (e) {
+        review.hidden = true;
+        showIntentError(e);
+        if (document.activeElement === document.body || document.activeElement === trigger) start.focus();
+      });
     }
-    approve.addEventListener("click", function () { sendReview("approve"); });
-    deny.addEventListener("click", function () { sendReview("deny"); });
+    approve.addEventListener("click", function () { sendReview("approve", approve); });
+    deny.addEventListener("click", function () { sendReview("deny", deny); });
   }
   var mcpForm = $("#mcp-intent-form");
   if (mcpForm) {
     var mcpItems = $("#mcp-intent-items"), mcpStatus = $("#mcp-intent-status");
     var mcpBase = "/api/v1/guard/mcp-intent/reviews";
     function loadReviews(key) {
-      clear(mcpItems);
       return api(mcpBase, {method: "POST", body: {key: key}}).then(function (rows) {
+        clear(mcpItems);
         mcpStatus.textContent = rows.length ? "Approve a held edit, then retry the exact call in the MCP client."
           : "No active reviews for this operator key.";
         rows.forEach(function (row) {
           var card = h("div", {"class": "card"}, h("h3", {}, row.path), h("p", {}, "Status: " + row.state),
-            h("pre", {"class": "sinkbox"}, row.preview));
+            h("pre", {"class": "sinkbox", tabindex: "0", role: "region",
+              "aria-label": "Proposed diff for " + row.path}, row.preview));
           if (row.state === "pending") {
             var buttons = ["approved", "denied"].map(function (decision) {
-              var button = h("button", {type: "button", "class": "btn ghost"},
-                decision === "approved" ? "Approve held edit" : "Deny held edit");
+              var label = decision === "approved" ? "Approve held edit" : "Deny held edit";
+              var button = h("button", {type: "button", "class": "btn ghost", "aria-label": label + " to " + row.path}, label);
               button.addEventListener("click", function () {
                 buttons.forEach(function (other) { other.disabled = true; });
                 api(mcpBase + "/" + encodeURIComponent(row.id), {method: "POST", body: {key: key, decision: decision}})
-                  .then(function () { return loadReviews(key); })
-                  .catch(function (e) {
+                  .then(function () {
+                    return loadReviews(key).catch(function () {
+                      mcpStatus.textContent = "Decision saved. Select Load MCP reviews to refresh the list.";
+                    }).then(function () {
+                      if (document.activeElement === document.body || document.activeElement === button) mcpStatus.focus();
+                    });
+                  }, function (e) {
                     mcpStatus.textContent = e.message;
                     buttons.forEach(function (other) { other.disabled = false; });
                   });

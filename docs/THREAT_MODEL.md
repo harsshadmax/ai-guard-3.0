@@ -29,6 +29,12 @@
 * The guard's host, policy files and database are not under attacker control.
 * The dashboard runs on localhost with a per-start token for mutating routes.
 
+## HTTP and review controls
+
+* Both guard HTTP routers stop request bodies above 256 KiB before JSON parsing. The server applies the limit to received bytes as well as the declared length.
+* The API and dashboard HTML use `Cache-Control: no-store` to keep task credentials and review data out of HTTP caches. Dashboard HTML also opts out of framing.
+* The trusted operator opens a task. The agent receives a task-specific token and can submit calls only within the configured scope. A held edit requires an exact retry after approval, with a fresh policy check before execution.
+
 ## Out of scope (for this build)
 * Attacks on the model itself (weights, jailbreaking its safety training) and on the hosting platform.
 * Data laundered through the model (paraphrased or re-encoded secrets) beyond canary/format matching.

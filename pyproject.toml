@@ -8,11 +8,12 @@ version = "0.2.0"
 description = "Live security guard for AI assistants and their tools (plus a package-install deep scan)"
 requires-python = ">=3.10"
 dependencies = [
-  "fastapi", "uvicorn", "pydantic>=2", "docker", "pyyaml", "jinja2",
-  "httpx", "packaging","pypiserver", "build", "setuptools", "wheel", "pytest",
+  "fastapi>=0.165.0", "uvicorn", "pydantic>=2", "docker", "pyyaml", "jinja2",
+  "httpx", "packaging", "pypiserver", "build", "setuptools", "wheel",
 ]
 
 [project.optional-dependencies]
+dev = ["pytest", "ruff>=0.12,<1"]
 llm = ["anthropic"]
 
 [project.scripts]

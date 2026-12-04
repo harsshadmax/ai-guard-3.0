@@ -137,7 +137,7 @@ def test_pages_render_with_chrome_and_states(client):
         assert "SIMULATED SCENARIOS ONLY" in r.text and "does not prove safety" in r.text
         assert 'content="test-token"' in r.text
     gate = client.get("/").text
-    for needle in ("Install verdicts", "Choose a scenario", "report-export-pro", "Loading runs", "Scan activity",
+    for needle in ("Install verdicts", "Choose a scenario", "csvtoolkit", "Loading runs", "Scan activity",
                    "Sandbox health", "Detection matrix", "Recent verdicts", "Export CSV"):
         assert needle in gate, needle
     demo = client.get("/demo").text

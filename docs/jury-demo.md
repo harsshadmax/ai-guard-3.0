@@ -32,7 +32,7 @@ Shadow-Run exposes three task-scoped stdio tools for a disposable login fixture.
 4. Start a fresh client thread and repeat the shared edit. Click **Approve held edit**. The file stays unchanged until the client retries the exact request. The first retry writes once and a second retry is blocked. Refresh the dashboard review list to see **executed**.
 5. Use **Verify audit chain** to check the log. This tests one bounded local fixture and produces no general detection benchmark.
 
-Run `python -m pytest -q tests/guard/test_task_scoped_mcp.py` for reproducible stdio and operator API checks. The scripted dashboard demo is a fallback if the coding client cannot be used.
+Install the development tools with `python -m pip install -e ".[dev]"`. Run `python -m pytest -q tests/guard/test_task_scoped_mcp.py` to reproduce the stdio and operator API checks. The scripted dashboard demo is a fallback if the coding client cannot be used.
 
 ## Verification
 

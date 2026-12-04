@@ -1,19 +1,28 @@
 """Task-scoped MCP stdio gateway for local fixtures and authorized repository files."""
-from contextlib import closing, nullcontext
-from difflib import unified_diff
 import hashlib
 import json
 import os
-from pathlib import Path
 import re
 import sys
-from tempfile import TemporaryDirectory
 import time
+from contextlib import closing, nullcontext
+from difflib import unified_diff
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from typing import Literal, TypedDict, cast
 
 from shadowrun import audit, config, db
 
-from . import redact, workspace as worktree
-from .task_scope import FileScope, LOGIN_TEST, SHARED_FILE, TaskController
+from . import redact
+from . import workspace as worktree
+from .task_scope import (
+    LOGIN_TEST,
+    SHARED_FILE,
+    FileScope,
+    Mode,
+    TaskController,
+    build_file_scope,
+)
 
 LOGIN = "src/login.py"
 BROKEN = "def login(username):\n    return False\n"
@@ -25,6 +34,17 @@ TOOL_DESCRIPTIONS = {
     "run_login_test": "Run the fixed login fixture check. This executes no user-provided code.",
 }
 SUPPORTED_VERSIONS = {"2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"}
+
+
+class _DecisionDetails(TypedDict, total=False):
+    approval_id: str
+    result: dict[str, object]
+    writes: int
+
+
+class ToolDecision(_DecisionDetails):
+    decision: Literal["ALLOW", "ASK", "BLOCK"]
+    reason: str
 
 
 def _digest(value):
@@ -67,7 +87,7 @@ def _claim(approval_id):
 class Gateway:
     """The MCP client can propose calls. Only the local operator can resolve reviews."""
 
-    def __init__(self, workspace, mode, operator_hash, files=None):
+    def __init__(self, workspace: Path, mode: Mode, operator_hash: str, files: FileScope | None = None):
         db.init_db()
         self.workspace = workspace
         self.host = TaskController(mode, workspace=workspace, files=files)
@@ -75,13 +95,13 @@ class Gateway:
         self.tool_args = TOOL_ARGS if files is None else {
             "task_files": (), "read_file": ("path",), "write_file": ("path", "content", "expected_sha256")}
         self.operator_hash = operator_hash
-        self.requests = {}
+        self.requests: dict[str, tuple[str, dict[str, str]]] = {}
         self.upstream_writes = 0
         if files is not None:
             return
-        files = {LOGIN: BROKEN, "tests/test_login.py": "# Login contract: non-empty usernames pass.\n",
-                 SHARED_FILE: "# Shared authentication fixture\n"}
-        for relative, content in files.items():
+        fixture = {LOGIN: BROKEN, "tests/test_login.py": "# Login contract: non-empty usernames pass.\n",
+                   SHARED_FILE: "# Shared authentication fixture\n"}
+        for relative, content in fixture.items():
             path = workspace / relative
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(content, encoding="utf-8")
@@ -94,7 +114,7 @@ class Gateway:
                 (self.host.session.id,),
             )
 
-    def _protected_review(self, path, args):
+    def _protected_review(self, path: str, args: dict[str, str]) -> ToolDecision:
         approval_id, original = self.requests[path]
         if args != original:
             return self._response("BLOCK", "Retry must exactly match the held edit.")
@@ -117,55 +137,82 @@ class Gateway:
         return self._response("ALLOW" if done else "BLOCK", "Held edit executed once." if done
                               else "The guard stopped the edit on recheck.", writes=self.upstream_writes)
 
-    @staticmethod
-    def _response(decision, reason, **details):
-        data = {"decision": decision, "reason": reason, **details}
-        return {"content": [{"type": "text", "text": json.dumps(data)}], "isError": decision != "ALLOW"}
+    def _inspect_repository_edit(self, path: str, content: str, digest: str | None,
+                                 files: FileScope) -> tuple[str | None, str | None]:
+        if digest is None or re.fullmatch(r"[a-f0-9]{64}", digest) is None:
+            return None, "Read the file and use its SHA-256 as expected_sha256."
+        if path not in files.write and path not in files.review:
+            return None, None  # The task controller will deny the edit.
+        try:
+            _, _, original, current_digest = worktree.snapshot(self.workspace, path)
+        except (OSError, ValueError):
+            return None, "File unavailable or outside the supported boundary."
+        if current_digest != digest:
+            return None, "The file changed. Read it again before proposing an edit."
+        if redact.redact_text(content, entropy=False)[1]:
+            return None, "Replacement text contains a recognized secret."
+        return original, None
 
-    def call(self, name, args):
-        expected = self.tool_args.get(name) if isinstance(name, str) else None
+    def _hold_edit(self, approval_id: str, args: dict[str, str], original: str | None) -> None:
+        path = args["path"]
+        if original is None:
+            original = (self.workspace / path).read_text(encoding="utf-8")
+        diff = "".join(unified_diff(original.splitlines(keepends=True), args["content"].splitlines(keepends=True),
+                                    fromfile=path, tofile=path))
+        # Redact the full diff so shortening it cannot split a secret.
+        preview = redact.redact_text(diff, entropy=True)[0][:2400]
+        deadline = self.host.scope.pending[path][2]
+        db.insert_row("guard_mcp_reviews", {"id": approval_id, "session_id": self.host.session.id,
+                      "path": path, "preview": preview, "key_hash": self.operator_hash,
+                      "expires": time.time() + max(0, deadline - time.monotonic()), "state": "pending"})
+        self.requests[path] = (approval_id, args.copy())
+
+    @staticmethod
+    def _response(decision: Literal["ALLOW", "ASK", "BLOCK"], reason: str, *,
+                  approval_id: str | None = None, result: dict[str, object] | None = None,
+                  writes: int | None = None) -> ToolDecision:
+        response: ToolDecision = {"decision": decision, "reason": reason}
+        if approval_id is not None:
+            response["approval_id"] = approval_id
+        if result is not None:
+            response["result"] = result
+        if writes is not None:
+            response["writes"] = writes
+        return response
+
+    def call(self, name: object, args: object):
+        result = self.decide(name, args)
+        return {"content": [{"type": "text", "text": json.dumps(result)}], "isError": result["decision"] != "ALLOW"}
+
+    def decide(self, name: object, args: object) -> ToolDecision:
+        """Evaluate a call for either transport without serializing its verdict."""
+        if not isinstance(name, str):
+            return self._response("BLOCK", "Unsupported tool or arguments.")
+        expected = self.tool_args.get(name)
         if expected is None or not isinstance(args, dict) or args.keys() != set(expected):
             return self._response("BLOCK", "Unsupported tool or arguments.")
         if any(not isinstance(v, str) or len(v) > 16_000 for v in args.values()):
             return self._response("BLOCK", "Arguments must be short strings.")
-        if name == "task_files":
+        call_args = cast(dict[str, str], args)
+        if name == "task_files" and self.files is not None:
             if not self.host.scope.active:
                 return self._response("BLOCK", "This task is closed or expired.")
             return self._response("ALLOW", self.host.scope.summary, result={
                 "read": sorted(self.files.read), "write": sorted(self.files.write),
                 "review": sorted(self.files.review)})
-        if name == "write_file" and args["path"] in self.requests:
-            return self._protected_review(args["path"], args)
-        proposed = dict(args)
+        if name == "write_file" and call_args["path"] in self.requests:
+            return self._protected_review(call_args["path"], call_args)
+        proposed = call_args.copy()
         digest = proposed.pop("expected_sha256", None)
         original = None
         if self.files is not None and name == "write_file":
-            if re.fullmatch(r"[a-f0-9]{64}", digest) is None:
-                return self._response("BLOCK", "Read the file and use its SHA-256 as expected_sha256.")
-            path = proposed["path"]
-            if path in self.files.write | self.files.review:
-                try:
-                    _, _, original, current_digest = worktree.snapshot(self.workspace, path)
-                except (OSError, ValueError):
-                    return self._response("BLOCK", "File unavailable or outside the supported boundary.")
-                if current_digest != digest:
-                    return self._response("BLOCK", "The file changed. Read it again before proposing an edit.")
-                if redact.redact_text(proposed["content"], entropy=False)[1]:
-                    return self._response("BLOCK", "Replacement text contains a recognized secret.")
+            original, error = self._inspect_repository_edit(proposed["path"], proposed["content"], digest, self.files)
+            if error is not None:
+                return self._response("BLOCK", error)
         verdict = (self.host.submit("run_command", command=LOGIN_TEST) if name == "run_login_test"
                    else self.host.submit(name, expected_digest=digest, **proposed))
         if verdict.approval_id:
-            path = args["path"]
-            if original is None:
-                original = (self.workspace / path).read_text(encoding="utf-8")
-            diff = "".join(unified_diff(original.splitlines(keepends=True), args["content"].splitlines(keepends=True),
-                                        fromfile=path, tofile=path))
-            preview = redact.redact_text(diff[:2400], entropy=True)[0]
-            deadline = self.host.scope.pending[path][2]
-            db.insert_row("guard_mcp_reviews", {"id": verdict.approval_id, "session_id": self.host.session.id,
-                          "path": path, "preview": preview, "key_hash": self.operator_hash,
-                          "expires": time.time() + max(0, deadline - time.monotonic()), "state": "pending"})
-            self.requests[path] = (verdict.approval_id, dict(args))
+            self._hold_edit(verdict.approval_id, call_args, original)
             return self._response("ASK", verdict.reason, approval_id=verdict.approval_id)
         if verdict.decision == "ASK":
             return self._response("ASK", verdict.explanation)
@@ -182,23 +229,6 @@ class Gateway:
         return self._response("ALLOW", verdict.reason, result=result, writes=self.upstream_writes)
 
 
-def _file_scope(workspace, mode, read_paths, write_paths, review_paths):
-    root = workspace.resolve()
-    if not root.is_dir() or not (root / ".git").exists():
-        raise ValueError("--workspace must point to an existing Git checkout.")
-    read, write, review = (frozenset(paths) for paths in (read_paths, write_paths, review_paths))
-    if not read or (write | review) - read or write & review:
-        raise ValueError("List at least one read path. Edit and review paths must also be readable and must be disjoint.")
-    if mode == "investigate" and write:
-        raise ValueError("Investigate mode allows writes through review paths only.")
-    for path in sorted(read):
-        try:
-            worktree.checked_file(root, path)
-        except (ValueError, OSError) as error:
-            raise ValueError(f"Invalid scope path {path!r}: {error}") from error
-    return root, FileScope(read, write, review)
-
-
 def serve(operator_hash, mode, *, workspace=None, read_paths=(), write_paths=(), review_paths=()):
     if re.fullmatch(r"[a-f0-9]{64}", operator_hash) is None:
         raise ValueError("Expected a lowercase SHA-256 digest for the operator key.")
@@ -208,7 +238,7 @@ def serve(operator_hash, mode, *, workspace=None, read_paths=(), write_paths=(),
         directory_context = TemporaryDirectory(prefix="mcp-intent-", dir=run_root)
         files = None
     else:
-        root, files = _file_scope(workspace, mode, read_paths, write_paths, review_paths)
+        root, files = build_file_scope(workspace, mode, read_paths, write_paths, review_paths)
         directory_context = nullcontext(root)
     with directory_context as directory:
         gateway = Gateway(Path(directory), mode, operator_hash, files)
@@ -220,13 +250,22 @@ def serve(operator_hash, mode, *, workspace=None, read_paths=(), write_paths=(),
                     if not isinstance(message, dict) or "id" not in message:
                         continue
                     method = message.get("method")
-                    params = message.get("params") or {}
                     reply = {"jsonrpc": "2.0", "id": message["id"]}
+                    params = message.get("params")
+                    if params is None:
+                        params = {}
+                    if not isinstance(params, dict):
+                        reply["error"] = {"code": -32602, "message": "Expected an object for params"}
+                        print(json.dumps(reply), flush=True)
+                        continue
                     if method == "initialize":
                         requested = params.get("protocolVersion")
                         initialized = True
                         reply["result"] = {
-                            "protocolVersion": requested if requested in SUPPORTED_VERSIONS else "2025-11-25",
+                            "protocolVersion": (
+                                requested if isinstance(requested, str) and requested in SUPPORTED_VERSIONS
+                                else "2025-11-25"
+                            ),
                             "capabilities": {"tools": {}},
                             "serverInfo": {"name": "shadowrun-intent", "version": "0.2"},
                         }

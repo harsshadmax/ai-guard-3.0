@@ -13,6 +13,7 @@
 <script src="/static/guard.js" defer></script>
 </head>
 <body data-page="{{ page }}">
+<a class="skip-link" href="#main-content">Skip to main content</a>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
   <defs>
     <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6l7-3z"/><path d="M9 12l2 2 4-4"/></symbol>
@@ -130,7 +131,7 @@
     </header>
     <div id="guard-alerts" class="alerts" aria-live="assertive"></div>
 
-    <main>{% block main %}{% endblock %}</main>
+    <main id="main-content" tabindex="-1">{% block main %}{% endblock %}</main>
     {% if section == 'guard' %}
     <footer>The guard reduces the chance and blast radius of prompt-injection hijacks and secret leaks. It does not prove safety. All tools, secrets and attacks are simulated.</footer>
     {% else %}

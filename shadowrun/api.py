@@ -49,7 +49,8 @@ async def lifespan(app):
     yield
 
 
-app = FastAPI(title="Shadow-Run", lifespan=lifespan)
+# Keep decision records in Shadow-Run's audit trail rather than OpenTelemetry request logs.
+app = FastAPI(title="Shadow-Run", lifespan=lifespan, telemetry={"logs": False})
 
 
 def _err(code: str, message: str, status: int, request: Request):
@@ -63,8 +64,15 @@ async def add_request_id(request: Request, call_next):
     try:
         resp = await call_next(request)
     except Exception:  # never leak a stack trace
-        return _err("internal_error", "Internal error", 500, request)
+        resp = _err("internal_error", "Internal error", 500, request)
     resp.headers["X-Request-Id"] = request.state.request_id
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    is_html = resp.headers.get("content-type", "").startswith("text/html")
+    if request.url.path.startswith(f"{API}/") or is_html:
+        resp.headers["Cache-Control"] = "no-store"
+    if is_html:
+        resp.headers["X-Frame-Options"] = "DENY"
+        resp.headers["Referrer-Policy"] = "no-referrer"
     return resp
 
 
@@ -79,7 +87,7 @@ async def validation_exc(request, exc):
 
 
 def need_token(x_demo_token: str | None = Header(default=None)):
-    if not x_demo_token or not secrets.compare_digest(x_demo_token, TOKEN):
+    if not x_demo_token or not secrets.compare_digest(x_demo_token.encode(), TOKEN.encode()):
         raise HTTPException(401, "Missing or invalid X-Demo-Token")
 
 

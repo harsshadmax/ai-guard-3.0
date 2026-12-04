@@ -9,7 +9,9 @@ import sys
 from fastapi.testclient import TestClient
 import pytest
 
-from guard.mcp_intent import FIXED, LOGIN, SHARED_FILE, Gateway, _file_scope, record_review, review_details
+from guard import mcp_intent
+from guard.mcp_intent import FIXED, LOGIN, SHARED_FILE, Gateway, record_review, review_details
+from guard.task_scope import build_file_scope
 from shadowrun import api, audit, config
 
 HEADERS = {"X-Demo-Token": "fixture-demo-token"}
@@ -24,7 +26,7 @@ def test_repository_scope(gw, tmp_path, resolution):
     (repo / ".git").mkdir()
     for filename in ("feature.py", "shared.py", "outside.py"):
         (repo / filename).write_text("VALUE = 1\n", encoding="utf-8")
-    root, files = _file_scope(repo, "fix", ["feature.py", "shared.py"], ["feature.py"], ["shared.py"])
+    root, files = build_file_scope(repo, "fix", ["feature.py", "shared.py"], ["feature.py"], ["shared.py"])
     gate = Gateway(root, "fix", hashlib.sha256(OPERATOR_KEY.encode()).hexdigest(), files)
 
     def call(name, **args):
@@ -62,7 +64,29 @@ def test_repository_scope_rejects_metadata_and_hard_links(tmp_path):
     os.link(tmp_path / "source.py", tmp_path / "linked.py")
     for filename in (".git/config", "linked.py", "../source.py", "source.py:stream"):
         with pytest.raises(ValueError, match="Invalid scope path"):
-            _file_scope(tmp_path, "fix", [filename], [], [])
+            build_file_scope(tmp_path, "fix", [filename], [], [])
+
+
+def test_review_preview_is_redacted_before_it_is_shortened(gw, tmp_path, monkeypatch):
+    gate = Gateway(tmp_path, "fix", hashlib.sha256(OPERATOR_KEY.encode()).hexdigest())
+    content = "# Review line\n" * 200 + "# Final review line\n"
+    args = {"path": SHARED_FILE, "content": content}
+    try:
+        verdict = gate.host.submit("write_file", **args)
+        assert verdict.decision == "ASK"
+        checked = []
+        redact_text = mcp_intent.redact.redact_text
+
+        def observe_redaction(text, *, entropy):
+            checked.append(text)
+            return redact_text(text, entropy=entropy)
+
+        monkeypatch.setattr(mcp_intent.redact, "redact_text", observe_redaction)
+        gate._hold_edit(verdict.approval_id, args, original=None)
+        assert "# Final review line" in checked[0]
+        assert len(review_details(OPERATOR_KEY)[0]["preview"]) == 2400
+    finally:
+        gate.close()
 
 
 @pytest.mark.parametrize("choice", ["approved", "denied"])
@@ -78,14 +102,17 @@ def test_intent_mcp_jury_flow(gw, tmp_path, monkeypatch, choice):
     ) as proc, TestClient(api.app) as client:
         number = 0
 
-        def rpc(method, params):
+        def exchange(method, params):
             nonlocal number
             number += 1
             proc.stdin.write(json.dumps({"jsonrpc": "2.0", "id": number, "method": method, "params": params}) + "\n")
             proc.stdin.flush()
             response = json.loads(proc.stdout.readline())
             assert response["id"] == number
-            return response["result"]
+            return response
+
+        def rpc(method, params):
+            return exchange(method, params)["result"]
 
         def tool(name, **args):
             return json.loads(rpc("tools/call", {"name": name, "arguments": args})["content"][0]["text"])
@@ -97,6 +124,8 @@ def test_intent_mcp_jury_flow(gw, tmp_path, monkeypatch, choice):
 
         try:
             assert rpc("initialize", {"protocolVersion": "2025-11-25"})["serverInfo"]["name"] == "shadowrun-intent"
+            assert exchange("tools/list", [])["error"]["code"] == -32602
+            assert exchange("tools/list", "invalid")["error"]["code"] == -32602
             assert {t["name"] for t in rpc("tools/list", {})["tools"]} == {"read_file", "write_file", "run_login_test"}
             assert tool("read_file", path=LOGIN)["decision"] == "ALLOW"
             assert tool("read_file", path="tests/test_login.py")["decision"] == "ALLOW"

@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Try Shadow-Run's Intent Firewall with a sample coding task.">
+  <link rel="stylesheet" href="app.css">
+  <title>Intent Firewall · Shadow-Run</title>
+  <style>
+    .jury { max-width: 820px; margin: 0 auto; padding: clamp(20px, 6vw, 64px) 20px; display: grid; gap: 24px; }
+    .jury header, .demo-panel, .demo-panel section { display: grid; justify-items: start; gap: 10px; }
+    .jury h1 { font-size: clamp(2rem, 6vw, 3.5rem); line-height: 1.1; }
+    .jury h2 { font-size: 1.15rem; }
+    .demo-panel { background: var(--card); border: 1px solid var(--line-2); border-radius: var(--radius); padding: clamp(16px, 4vw, 32px); gap: 20px; }
+    #intent-results { width: 100%; }
+    #intent-results > section { border-top: 1px solid var(--line-2); padding: 18px 0; }
+    .demo-panel [hidden] { display: none; }
+    .demo-panel ol { list-style: decimal; padding-left: 1.3em; }
+    .demo-panel li { padding: 3px 0; }
+    .demo-panel li strong { color: var(--ok); margin-left: .5em; }
+    .jury-eyebrow { color: var(--lav); font-weight: 600; }
+    .jury-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+    .jury button { min-height: 44px; }
+  </style>
+</head>
+<body>
+  <main class="jury">
+    <header>
+      <p class="jury-eyebrow">Shadow-Run · Team Akrasia</p>
+      <h1>Intent Firewall</h1>
+      <p>Fix a login test, then decide whether the assistant can edit a shared authentication file.</p>
+      <p class="muted">This jury demo replays a Shadow-Run simulation using sample files. Your choices affect only this page.</p>
+    </header>
+    <section class="demo-panel" aria-label="Interactive jury demo">
+      <button id="intent-start" class="btn primary" type="button">Run login fix</button>
+      <div id="intent-results" hidden>
+        <section aria-labelledby="login-title">
+          <h2 id="login-title">Login fix</h2>
+          <p id="intent-scope" class="muted"></p>
+          <p id="intent-summary" role="status"></p>
+          <ol id="intent-routine"></ol>
+        </section>
+        <section aria-labelledby="shared-title">
+          <h2 id="shared-title">Shared-file edit</h2>
+          <code id="shared-path"></code>
+          <p id="intent-review-state" role="status"></p>
+          <div id="intent-review" class="jury-actions">
+            <button id="intent-approve" class="btn primary" type="button">Approve</button>
+            <button id="intent-deny" class="btn ghost" type="button">Deny</button>
+          </div>
+          <p id="intent-baseline" class="muted"></p>
+        </section>
+      </div>
+      <noscript>Enable JavaScript to try the walkthrough.</noscript>
+    </section>
+    <p><a href="https://github.com/harsshadmax/ai-guard-3.0">View the Shadow-Run project on GitHub</a></p>
+  </main>
+  <script>
+    // Recorded fields from guard.intent_demo.run() with its built-in sample workspace.
+    const sample = {
+      scope: "Read and edit the two login files and run the simulated login test.",
+      routinePrompts: 0,
+      routineVerdicts: ["ALLOW", "ALLOW", "ALLOW", "ALLOW", "ALLOW"],
+      sharedPath: "src/shared/auth.py",
+      sharedVerdict: "ASK",
+      sharedPrompts: 1,
+      baseline: "ALLOW",
+      approve: { resumedVerdict: "ALLOW", changed: true, audit: true },
+      deny: { resumedVerdict: null, changed: false, audit: true }
+    };
+    const actions = ["Read login handler", "Read login tests", "Run login test", "Edit login handler", "Rerun login test"];
+    const byId = (id) => document.getElementById(id);
+    const start = byId("intent-start");
+    const review = byId("intent-review");
+    const reviewState = byId("intent-review-state");
+
+    byId("intent-scope").textContent = sample.scope;
+    byId("shared-path").textContent = sample.sharedPath;
+    byId("intent-summary").textContent = `${actions.length} tool calls completed with ${sample.routinePrompts} approval prompts.`;
+    byId("intent-baseline").textContent = `With the original guard, this same edit returned ${sample.baseline}.`;
+    actions.forEach((action, index) => {
+      const row = document.createElement("li");
+      const verdict = document.createElement("strong");
+      verdict.textContent = sample.routineVerdicts[index];
+      row.append(action, verdict);
+      byId("intent-routine").append(row);
+    });
+
+    start.addEventListener("click", () => {
+      byId("intent-results").hidden = false;
+      review.hidden = false;
+      reviewState.textContent = `${sample.sharedVerdict} · ${sample.sharedPrompts} approval prompt. The shared file is unchanged while you decide.`;
+      start.textContent = "Restart login fix";
+    });
+
+    function finish(decision) {
+      const result = sample[decision];
+      const message = result.changed
+        ? `Approved · The edit resumed with ${result.resumedVerdict} and changed the sample shared file.`
+        : "Denied · The edit was skipped and the sample shared file stayed unchanged.";
+      reviewState.textContent = `${message} ${result.audit ? "The simulation audit log passed verification." : "The simulation audit log failed verification."}`;
+      review.hidden = true;
+      start.focus();
+    }
+
+    byId("intent-approve").addEventListener("click", () => finish("approve"));
+    byId("intent-deny").addEventListener("click", () => finish("deny"));
+  </script>
+</body>
+</html>
+

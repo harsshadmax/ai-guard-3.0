@@ -2,6 +2,14 @@
 
 Shadow-Run is Team Akrasia’s live security guard for AI assistants and their tools, built for Clash of Commits (PS-CYB-02). It checks a proposed tool call before allowing it to run. The **Intent Firewall** adds a second question to the security policy: did the user authorize this action for the current task?
 
+## Live jury demo
+
+Open the [Shadow-Run jury dashboard](https://shadowrun.onrender.com/). It replays a recorded simulation with sample files. The Codex MCP gateway and real workspace access run locally. See [Local MCP setup with Codex](#local-mcp-setup-with-codex).
+
+1. **Zero prompts.** Click **Run login fix**. All five routine tool calls show `ALLOW` with zero approval prompts.
+2. **Deny.** The edit to `src/shared/auth.py` shows `ASK` and one approval prompt. Click **Deny** to see that the sample file stays unchanged.
+3. **Approve.** Click **Restart login fix**, then **Approve**. The held edit resumes with `ALLOW` and updates the sample file in the simulation.
+
 ## Workflow
 
 ```mermaid

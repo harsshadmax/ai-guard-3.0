@@ -25,7 +25,7 @@ jobs:
       - run: python -m pip install -e ".[dev]"
       - name: Lint the task gateway
         run: python -m ruff check guard/http.py guard/mcp_intent.py guard/task_api.py guard/task_scope.py
-      - run: python -m pytest -q tests/guard tests/test_api.py tests/test_dashboard.py
+      - run: python -m pytest -q -ra
       - run: python -m guard.cli doctor
       - run: python -m guard.cli policy lint
       - name: Verify the published simulation targets

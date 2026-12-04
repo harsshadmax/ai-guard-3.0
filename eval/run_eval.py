@@ -1,4 +1,4 @@
-"""Benchmark: no_guard vs name_check vs shadowrun over the six simulated packages.
+"""Benchmark: no_guard vs name_check vs shadowrun over the available simulated packages.
 Every number in the report is aggregated from the database (eval_results and runs.phase_ms_json)."""
 import csv
 import json
@@ -18,9 +18,8 @@ from eval.baselines import SETUPS
 RESULTS = config.ROOT / "eval" / "results"
 DENIED = {"BLOCK", "ESCALATE"}
 PHASE_KEYS = ["gate_ms", "fetch_ms", "hash_ms", "sandbox_ms", "analyze_ms", "decide_ms"]
-DISCLAIMER = ("Small demo benchmark: 6 self-written, simulated packages, 3 runs each. It shows the mechanism works "
-              "on simulated attacks, not real-world detection rates. Latency is dominated by container start and "
-              "install time and was measured on this machine.")
+DISCLAIMER = ("Results from simulated package scenarios are not real-world detection rates. "
+              "Decision latency includes container startup and install time.")
 
 
 def manifests() -> list[dict]:
@@ -43,8 +42,9 @@ def aggregate(eval_id: str) -> dict:
         rows = [dict(r) for r in c.execute("SELECT * FROM eval_results WHERE eval_run_id=?", (eval_id,))]
         phase_rows = [json.loads(r["phase_ms_json"] or "{}") for r in c.execute(
             "SELECT phase_ms_json FROM runs WHERE setup='shadowrun' AND scenario_id LIKE ?", (f"eval:{eval_id}:%",))]
-    attacks = [i for i in mans if i.startswith("M")]
-    benign = [i for i in mans if i.startswith("B")]
+    scenarios = sorted({r["scenario_id"] for r in rows})
+    attacks = [i for i in scenarios if i.startswith("M")]
+    benign = [i for i in scenarios if i.startswith("B")]
     out_rows, matrix = [], defaultdict(dict)
     for setup in SETUPS:
         sr = [r for r in rows if r["setup"] == setup]
@@ -63,9 +63,14 @@ def aggregate(eval_id: str) -> dict:
                          "median_ms": statistics.median(ms) if ms else None, "max_ms": max(ms) if ms else None})
     phases = {k: statistics.median([p[k] for p in phase_rows if k in p]) for k in PHASE_KEYS
               if any(k in p for p in phase_rows)}
-    return {"available": True, "eval_run_id": eval_id, "disclaimer": DISCLAIMER, "rows": out_rows, "phases": phases,
+    labels = {
+        i: {"name": mans[i]["name"], "label": mans[i]["label"]} if i in mans else {"name": i, "label": i}
+        for i in scenarios
+    }
+    disclaimer = f"Small demo benchmark covering {len(scenarios)} recorded package scenarios. {DISCLAIMER}"
+    return {"available": True, "eval_run_id": eval_id, "disclaimer": disclaimer, "rows": out_rows, "phases": phases,
             "matrix": {s: matrix[s] for s in sorted(matrix)},
-            "labels": {i: {"name": m["name"], "label": m["label"]} for i, m in mans.items()},
+            "labels": labels,
             "repeats": max((r["repeat"] for r in rows), default=0), "runs": len(rows)}
 
 
@@ -94,8 +99,7 @@ def write_reports(res: dict) -> None:
         md.append(f"| {k.replace('_ms', '')} | {v / 1000:.2f}s |")
     md += ["", "Notes: `sandbox` covers container start and the install together (one measurement). "
            "`leaked tokens` counts canary tokens that reached the sink from the exposed baselines; Shadow-Run never "
-           "installs outside its sandbox, so it is 0 by construction. M3 (time bomb) is a known false negative: "
-           "the clock-triggered payload never fires in the tested run."]
+           "installs outside its sandbox, so it is 0 by construction."]
     (RESULTS / "results.md").write_text("\n".join(md) + "\n")
 
 

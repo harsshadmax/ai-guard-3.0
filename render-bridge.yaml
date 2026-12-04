@@ -5,7 +5,7 @@ services:
     plan: free
     branch: render-live-bridge
     autoDeployTrigger: "off"
-    buildCommand: python -m pip install .
+    buildCommand: python -m pip install . fastapi==0.165.0 uvicorn==0.54.0
     startCommand: uvicorn guard.bridge_dashboard:render_app --factory --host 0.0.0.0 --port $PORT
     healthCheckPath: /healthz
     envVars:

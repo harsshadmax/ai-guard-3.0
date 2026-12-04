@@ -76,7 +76,8 @@ def create_app(gateway_key: str, operator_key: str, database: Path):
 
     gateway = auth(gateway_key)
     operator = auth(operator_key)
-    app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+    app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None,
+                  telemetry={"tracing": False, "metrics": False, "logs": False})
 
     @app.middleware("http")
     async def headers(request, call_next):

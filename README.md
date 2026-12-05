@@ -39,7 +39,16 @@ For a real npm-based MCP source ZIP, get its exact npm package name and the expe
 python -m guard.cli mcp-preflight server-source.zip --sha256 TRUSTED_64_HEX_DIGEST --package-name "@publisher/server"
 ```
 
-Exit codes are **0** for VERIFIED, **1** for REVIEW, and **2** for BLOCK. The check compares the archive digest and package name, then inspects the command entry, lifecycle hooks, and direct dependency versions. It does not extract, install, or execute code. A VERIFIED result only covers those checks. It does not authenticate a GitHub publisher, verify a signature, scan vulnerability databases, or prove the server is safe.
+If your publisher supplies a detached signature, install the security extra and check it against an Ed25519 public key you obtained through a trusted channel:
+
+```bash
+python -m pip install -e ".[security]"
+python -m guard.cli mcp-preflight server-source.zip --sha256 TRUSTED_64_HEX_DIGEST --package-name "@publisher/server" --trusted-key publisher-public.pem --signature server-source.zip.sig
+```
+
+The signature is the raw 64-byte Ed25519 signature over the exact ZIP bytes. Supply a public key in PEM format. The command rejects a wrong key or invalid signature. Without those two flags, the output records `signature: not_checked`. Keep the public key independently trusted. [Ed25519 verification reference](https://cryptography.io/en/latest/hazmat/primitives/asymmetric/ed25519/)
+
+Exit codes are **0** for VERIFIED, **1** for REVIEW, and **2** for BLOCK. The preflight checks archive integrity, the expected package name, the npm command entry, lifecycle hooks, dependency pins, and package-local build configuration. It neither extracts nor runs code. A matching key authenticates the signer you chose. GitHub-account verification, vulnerability scanning, and runtime safety testing remain separate.
 
 ## Workflow
 
@@ -168,13 +177,13 @@ Open [Intent Firewall](http://127.0.0.1:8000/guard/intent-demo). Under **Live MC
 For a fully scripted walkthrough, open the same dashboard page and click **Run login fix**. The scripted review buttons apply to the local simulation. The CLI version is `python -m guard.cli intent-demo`. To see the original document scenario, choose **Guard demo** in the dashboard.
 
 ```text
-python -m pip install -e ".[dev]"
+python -m pip install -e ".[dev,security]"
 python -m ruff check guard/http.py guard/mcp_intent.py guard/task_api.py guard/task_scope.py
 python -m pytest -q -ra
 python -m guard.cli verify-audit
 ```
 
-The latest full local run recorded **437 tests passed and 25 skipped**. The skipped tests require Docker sandbox services. Windows and Linux CI lint the task gateway, run the full suite, and report the simulation targets and p95 decision latency. Codex CLI discovered the three tools and exercised the flow through its MCP tool-call interface. It allowed five routine calls with zero reviews, blocked the denied retry, and accepted one exact approved retry. A model-driven Codex turn remains unverified. See the [jury test notes](docs/jury-demo.md) and [project blueprint](docs/blueprint.md).
+The latest full local run recorded **439 tests passed and 25 skipped**. The skipped tests require Docker sandbox services. Windows and Linux CI lint the task gateway, run the full suite, and report the simulation targets and p95 decision latency. Codex CLI discovered the three tools and exercised the flow through its MCP tool-call interface. It allowed five routine calls with zero reviews, blocked the denied retry, and accepted one exact approved retry. A model-driven Codex turn remains unverified. See the [jury test notes](docs/jury-demo.md) and [project blueprint](docs/blueprint.md).
 
 ## Original measured baseline
 

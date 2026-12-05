@@ -15,6 +15,7 @@ dependencies = [
 [project.optional-dependencies]
 dev = ["pytest", "ruff>=0.12,<1"]
 llm = ["anthropic"]
+security = ["cryptography"]
 
 [project.scripts]
 shadowrun = "shadowrun.cli:main"

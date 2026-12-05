@@ -22,7 +22,7 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-      - run: python -m pip install -e ".[dev]"
+      - run: python -m pip install -e ".[dev,security]"
       - name: Lint the task gateway
         run: python -m ruff check guard/http.py guard/mcp_intent.py guard/task_api.py guard/task_scope.py
       - run: python -m pytest -q -ra

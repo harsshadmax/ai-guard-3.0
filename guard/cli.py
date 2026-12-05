@@ -81,6 +81,8 @@ def main(argv=None) -> int:
     preflight.add_argument("archive", type=Path)
     preflight.add_argument("--sha256", required=True, help="expected SHA-256 from an independent trusted source")
     preflight.add_argument("--package-name", required=True, help="exact npm package name")
+    preflight.add_argument("--trusted-key", type=Path, help="independently trusted Ed25519 public key in PEM format")
+    preflight.add_argument("--signature", type=Path, help="detached raw Ed25519 signature of the ZIP")
     scoped = sub.add_parser("mcp-intent", help="serve task-scoped jury tools over local MCP stdio")
     scoped.add_argument("--operator-key-sha256", required=True)
     scoped.add_argument("--mode", choices=["investigate", "fix"], default="fix")
@@ -99,12 +101,21 @@ def main(argv=None) -> int:
         from .intent_demo import main as intent_main
         return intent_main(a.review)
     if a.cmd == "mcp-preflight":
-        from .mcp_preflight import MAX_ARCHIVE, inspect_archive
+        from .mcp_preflight import MAX_ARCHIVE, MAX_PUBLIC_KEY, SIGNATURE_LENGTH, inspect_archive
+        if (a.trusted_key is None) != (a.signature is None):
+            preflight.error("--trusted-key and --signature must be supplied together")
         try:
             with a.archive.open("rb") as source:
-                result = inspect_archive(source.read(MAX_ARCHIVE + 1), a.sha256, a.package_name)
+                data = source.read(MAX_ARCHIVE + 1)
+            trusted_key = signature = None
+            if a.trusted_key is not None:
+                with a.trusted_key.open("rb") as source:
+                    trusted_key = source.read(MAX_PUBLIC_KEY + 1)
+                with a.signature.open("rb") as source:
+                    signature = source.read(SIGNATURE_LENGTH + 1)
+            result = inspect_archive(data, a.sha256, a.package_name, trusted_key=trusted_key, signature=signature)
         except OSError:
-            result = {"decision": "BLOCK", "reason": "The local archive could not be opened."}
+            result = {"decision": "BLOCK", "reason": "The archive, trusted key, or signature could not be opened."}
         _print(json.dumps(result, indent=2))
         return {"VERIFIED": 0, "REVIEW": 1, "BLOCK": 2}[result["decision"]]
     if a.cmd == "mcp-intent":

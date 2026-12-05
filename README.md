@@ -2,6 +2,20 @@
 
 Shadow-Run is Team Akrasia’s live security guard for AI assistants and their tools, built for Clash of Commits (PS-CYB-02). It checks a proposed tool call before allowing it to run. The **Intent Firewall** adds a second question to the security policy: did the user authorize this action for the current task?
 
+## Challenge vertical and user
+
+**Cybersecurity · PS-CYB-02 · Live Security Guard for AI Assistants and Tools**
+
+Our user is a developer who delegates work to a coding agent with access to a repository. A login fix should let the agent read and edit the login file without interrupting the developer. An edit to shared authentication code should pause and show the proposed diff. Opening a file outside the task should be blocked.
+
+The trusted host gives each task its allowed operations and files. Shadow-Run checks security policy and that task scope before it runs a tool. The developer can approve or deny a held edit. On approval, the client retries the exact call, and Shadow-Run rechecks policy before it uses the approval once.
+
+## Assumptions and limits
+
+- The trusted host defines scope. The agent routes its MCP or HTTP tool calls through Shadow-Run. Direct shell and file access use the client's own controls.
+- The hosted walkthrough and 40-case benchmark use simulated tools and data. Local repository mode can work on explicitly authorized files in a real checkout.
+- The published 80% blocked and 10% false-block figures come from a replay of the same 40 cases. We still need an independent case set and a signed-in Codex run across representative tasks.
+
 ## Live jury demo
 
 Open the [Shadow-Run jury dashboard](https://shadowrun.onrender.com/). It replays a recorded simulation with sample files. The Codex MCP gateway and real workspace access run locally. See [Local MCP setup with Codex](#local-mcp-setup-with-codex).

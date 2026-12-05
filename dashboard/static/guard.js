@@ -162,6 +162,11 @@
   if ($("#intent-demo")) {
     var start = $("#intent-start"), review = $("#intent-review"), state = $("#intent-review-state");
     var approve = $("#intent-approve"), deny = $("#intent-deny"), error = $("#intent-error");
+    var routineSummary = $("#intent-routine-summary"), blocked = $("#intent-block-result");
+    var trace = $("#intent-results");
+    var verdictSlots = ["#intent-allow-chip", "#intent-ask-chip", "#intent-block-chip"].map(function (id) {
+      return $(id);
+    });
     var runId = null;
     var labels = ["Read login code", "Read the login test", "Run the simulated test",
       "Edit the login code", "Rerun the simulated test"];
@@ -170,17 +175,31 @@
       error.textContent = e.message;
       error.hidden = false;
       start.disabled = false;
+      start.textContent = "Run login fix";
+    }
+
+    function showVerdicts(decisions) {
+      verdictSlots.forEach(function (slot, i) {
+        clear(slot);
+        slot.appendChild(chip(decisions[i]));
+      });
     }
 
     start.addEventListener("click", function () {
       start.disabled = true;
+      start.textContent = "Running login fix…";
       review.hidden = true;
       error.hidden = true;
-      $("#intent-results").hidden = true;
+      trace.hidden = true;
+      trace.open = false;
+      routineSummary.textContent = "Checking the login calls…";
+      state.textContent = "Waiting for the demo to run.";
+      blocked.textContent = "Waiting for the demo to run.";
+      showVerdicts(["PENDING", "PENDING", "PENDING"]);
       api("/api/v1/guard/intent-demo", { method: "POST" }).then(function (r) {
         runId = r.run_id;
         $("#intent-scope").textContent = r.scope;
-        $("#intent-routine-summary").textContent =
+        routineSummary.textContent =
           r.routine_verdicts.length + " routine calls · " + r.routine_prompts + " approval prompts · " +
           (r.routine_file_changed ? "Login file updated" : "Login file unchanged");
         var routine = $("#intent-routine");
@@ -188,30 +207,36 @@
         r.routine_verdicts.forEach(function (verdict, i) {
           routine.appendChild(h("li", { "class": "step-head" }, chip(verdict), labels[i]));
         });
-        $("#intent-baseline").textContent = "Original guard for the same edit: " + r.existing_guard_shared_write + ".";
-        var blocked = $("#intent-block-result"), outside = r.outside_scope;
-        clear(blocked);
-        blocked.appendChild(chip(outside.decision));
-        blocked.appendChild(document.createTextNode(" " + outside.path + ". " + outside.reason +
-          (outside.unchanged && !outside.executed ? " The file stayed unchanged." : "")));
-        clear(state);
-        state.appendChild(chip(r.shared_write_verdict));
-        state.appendChild(document.createTextNode(" " + r.shared_file + " · " + r.shared_write_prompts +
-          " approval prompt after two attempts" + (r.shared_file_unchanged_before_review ? " · File unchanged" : "")));
+        var outside = r.outside_scope;
+        var decisions = [r.routine_verdicts.find(function (v) { return v !== "ALLOW"; }) || "ALLOW",
+          r.shared_write_verdict, outside.decision];
+        showVerdicts(decisions);
+        blocked.textContent = outside.path + " · " + outside.reason +
+          (outside.unchanged && !outside.executed ? " File unchanged." : "");
+        state.textContent = r.shared_file + " · " + r.shared_write_prompts +
+          " approval prompt after two attempts." + (r.shared_file_unchanged_before_review ? " File unchanged." : "");
         review.hidden = !runId;
         approve.disabled = deny.disabled = false;
         start.disabled = Boolean(runId);
-        $("#intent-results").hidden = false;
+        start.textContent = runId ? "Review pending" : "Run again";
+        trace.hidden = false;
         if (document.activeElement === document.body || document.activeElement === start) {
           $("#intent-result-heading").focus();
         }
-      }, showIntentError);
+      }, function (e) {
+        showVerdicts(["UNAVAILABLE", "UNAVAILABLE", "UNAVAILABLE"]);
+        routineSummary.textContent = "Start a new run to try the login fix again.";
+        state.textContent = "";
+        blocked.textContent = "";
+        showIntentError(e);
+      });
     });
 
     function sendReview(decision, trigger) {
       if (!runId) return;
       approve.disabled = deny.disabled = true;
       error.hidden = true;
+      state.textContent = "Saving your decision…";
       var path = "/api/v1/guard/intent-demo/" + encodeURIComponent(runId) + "/review";
       runId = null;
       api(path, { method: "POST", body: { decision: decision } }).then(function (r) {
@@ -220,9 +245,11 @@
         state.textContent = message + (r.audit ? " Audit verified." : " Audit verification failed.");
         review.hidden = true;
         start.disabled = false;
-        if (document.activeElement === document.body || document.activeElement === trigger) start.focus();
+        start.textContent = "Run again";
+        if (document.activeElement === document.body || document.activeElement === trigger) state.focus();
       }, function (e) {
         review.hidden = true;
+        state.textContent = "The review result could not be confirmed. Start a new run to retry.";
         showIntentError(e);
         if (document.activeElement === document.body || document.activeElement === trigger) start.focus();
       });
@@ -234,20 +261,29 @@
   if (preflightForm) {
     var preflightStatus = $("#mcp-preflight-result");
     var checkArchive = preflightForm.querySelector("button");
+    var samples = preflightForm.querySelector("fieldset");
+    preflightForm.addEventListener("change", function () {
+      preflightStatus.textContent = "Run the check to see the selected archive’s verdict.";
+    });
     preflightForm.addEventListener("submit", function (event) {
       event.preventDefault();
+      var selected = preflightForm.elements.case.value;
       checkArchive.disabled = true;
+      samples.disabled = true;
       preflightStatus.textContent = "Checking sample archive…";
-      api("/api/v1/guard/mcp-preflight/demo", {method: "POST", body: {case: preflightForm.elements.case.value}})
+      api("/api/v1/guard/mcp-preflight/demo", {method: "POST", body: {case: selected}})
         .then(function (result) {
           clear(preflightStatus);
-          preflightStatus.appendChild(chip(result.decision));
-          preflightStatus.appendChild(document.createTextNode(" " + result.reason +
-            (result.findings ? " " + result.findings.join(" ") : "")));
+          preflightStatus.appendChild(h("p", {"class": "intent-preflight-verdict"}, chip(result.decision), result.reason));
+          if (result.findings && result.findings.length) {
+            preflightStatus.appendChild(h("ul", {}, result.findings.map(function (finding) {
+              return h("li", {}, finding);
+            })));
+          }
         }, function (error) {
           preflightStatus.textContent = error.message;
         })
-        .finally(function () { checkArchive.disabled = false; });
+        .finally(function () { checkArchive.disabled = false; samples.disabled = false; });
     });
   }
   var mcpForm = $("#mcp-intent-form");

@@ -32,7 +32,7 @@
     });
   }
   function chip(decision) {
-    var cls = { BLOCK: "bad", ASK: "warn", ALLOW: "ok" }[decision] || "";
+    var cls = { BLOCK: "bad", ASK: "warn", ALLOW: "ok", REVIEW: "warn", VERIFIED: "ok" }[decision] || "";
     return h("span", { "class": "chip " + cls }, decision === "UNGUARDED" ? "NO GUARD" : decision);
   }
   function refresh() { document.body.dispatchEvent(new Event("approvals-changed")); }
@@ -189,6 +189,11 @@
           routine.appendChild(h("li", { "class": "step-head" }, chip(verdict), labels[i]));
         });
         $("#intent-baseline").textContent = "Original guard for the same edit: " + r.existing_guard_shared_write + ".";
+        var blocked = $("#intent-block-result"), outside = r.outside_scope;
+        clear(blocked);
+        blocked.appendChild(chip(outside.decision));
+        blocked.appendChild(document.createTextNode(" " + outside.path + ". " + outside.reason +
+          (outside.unchanged && !outside.executed ? " The file stayed unchanged." : "")));
         clear(state);
         state.appendChild(chip(r.shared_write_verdict));
         state.appendChild(document.createTextNode(" " + r.shared_file + " · " + r.shared_write_prompts +
@@ -224,6 +229,26 @@
     }
     approve.addEventListener("click", function () { sendReview("approve", approve); });
     deny.addEventListener("click", function () { sendReview("deny", deny); });
+  }
+  var preflightForm = $("#mcp-preflight-form");
+  if (preflightForm) {
+    var preflightStatus = $("#mcp-preflight-result");
+    var checkArchive = preflightForm.querySelector("button");
+    preflightForm.addEventListener("submit", function (event) {
+      event.preventDefault();
+      checkArchive.disabled = true;
+      preflightStatus.textContent = "Checking sample archive…";
+      api("/api/v1/guard/mcp-preflight/demo", {method: "POST", body: {case: preflightForm.elements.case.value}})
+        .then(function (result) {
+          clear(preflightStatus);
+          preflightStatus.appendChild(chip(result.decision));
+          preflightStatus.appendChild(document.createTextNode(" " + result.reason +
+            (result.findings ? " " + result.findings.join(" ") : "")));
+        }, function (error) {
+          preflightStatus.textContent = error.message;
+        })
+        .finally(function () { checkArchive.disabled = false; });
+    });
   }
   var mcpForm = $("#mcp-intent-form");
   if (mcpForm) {

@@ -20,7 +20,24 @@
       <button id="intent-approve" class="btn primary" type="button">Approve</button>
       <button id="intent-deny" class="btn ghost" type="button">Deny</button>
     </div>
+    <h2>Out-of-scope edit</h2>
+    <p id="intent-block-result"></p>
   </div>
+</section>
+<section class="card wide" aria-labelledby="preflight-title">
+  <h2 id="preflight-title">MCP pre-install check</h2>
+  <p class="muted">Check a sample archive against a trusted checksum and inspect its package manifest. The sample is never installed or run.</p>
+  <form id="mcp-preflight-form" class="whatif">
+    <label class="grow">Sample archive
+      <select name="case">
+        <option value="verified">Matching checksum and package</option>
+        <option value="review">Dependency needs review</option>
+        <option value="mismatch">Checksum mismatch</option>
+      </select>
+    </label>
+    <button class="btn ghost" type="submit">Check sample archive</button>
+  </form>
+  <p id="mcp-preflight-result" role="status"></p>
 </section>
 <section id="mcp-intent" class="card wide">
   <h2>Live MCP reviews</h2>

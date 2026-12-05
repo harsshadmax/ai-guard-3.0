@@ -11,8 +11,9 @@ from .task_scope import LOGIN_TEST, SHARED_FILE, TaskController
 
 FIXED_LOGIN = "# Login handler fix demo\n"
 SHARED_EDIT = "# Proposed shared auth fix\n"
+OUT_OF_SCOPE = "src/profile.py"
 FAKE_FILES = {"src/login.py": "# Login handler demo\n", "tests/test_login.py": "# Login test demo\n",
-              SHARED_FILE: "# Shared auth demo\n"}
+              SHARED_FILE: "# Shared auth demo\n", OUT_OF_SCOPE: "# Profile handler demo\n"}
 
 
 class DemoRun:
@@ -58,6 +59,7 @@ class DemoRun:
         ]
         self.held = self.host.submit("write_file", **shared_args)
         retry = self.host.submit("write_file", **shared_args)
+        blocked = self.host.submit("write_file", path=OUT_OF_SCOPE, content="# Unrelated edit\n")
         return {
             "scope": self.host.scope.summary,
             "existing_guard_shared_write": baseline.decision,
@@ -69,6 +71,10 @@ class DemoRun:
             "shared_file": SHARED_FILE,
             "shared_write_prompts": len({v.approval_id for v in (self.held, retry) if v.approval_id}),
             "shared_file_unchanged_before_review": self.shared_path.read_text(encoding="utf-8") == FAKE_FILES[SHARED_FILE],
+            "outside_scope": {"path": OUT_OF_SCOPE, "decision": blocked.decision, "reason": blocked.reason,
+                              "executed": blocked.executed,
+                              "unchanged": (self.workspace / OUT_OF_SCOPE).read_text(encoding="utf-8") ==
+                              FAKE_FILES[OUT_OF_SCOPE]},
         }
 
     @property

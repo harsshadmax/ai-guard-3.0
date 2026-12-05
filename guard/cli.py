@@ -77,6 +77,10 @@ def main(argv=None) -> int:
     sub.add_parser("verify-audit")
     intent = sub.add_parser("intent-demo", help="run the simulated Intent Firewall jury demo")
     intent.add_argument("--review", choices=["ask", "approve", "deny"], default="ask")
+    preflight = sub.add_parser("mcp-preflight", help="inspect a local npm-based MCP ZIP before installation")
+    preflight.add_argument("archive", type=Path)
+    preflight.add_argument("--sha256", required=True, help="expected SHA-256 from an independent trusted source")
+    preflight.add_argument("--package-name", required=True, help="exact npm package name")
     scoped = sub.add_parser("mcp-intent", help="serve task-scoped jury tools over local MCP stdio")
     scoped.add_argument("--operator-key-sha256", required=True)
     scoped.add_argument("--mode", choices=["investigate", "fix"], default="fix")
@@ -94,6 +98,15 @@ def main(argv=None) -> int:
     if a.cmd == "intent-demo":
         from .intent_demo import main as intent_main
         return intent_main(a.review)
+    if a.cmd == "mcp-preflight":
+        from .mcp_preflight import MAX_ARCHIVE, inspect_archive
+        try:
+            with a.archive.open("rb") as source:
+                result = inspect_archive(source.read(MAX_ARCHIVE + 1), a.sha256, a.package_name)
+        except OSError:
+            result = {"decision": "BLOCK", "reason": "The local archive could not be opened."}
+        _print(json.dumps(result, indent=2))
+        return {"VERIFIED": 0, "REVIEW": 1, "BLOCK": 2}[result["decision"]]
     if a.cmd == "mcp-intent":
         from .mcp_intent import serve
         if a.workspace is None and (a.read_path or a.write_path or a.review_path):

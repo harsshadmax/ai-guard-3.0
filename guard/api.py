@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 
 from shadowrun import audit, db, policy
 
-from . import approvals, engine, integrity_api, intent_demo, mcp_intent, provenance, registry, scenarios, stats, tools
+from . import approvals, engine, integrity_api, intent_demo, mcp_intent, mcp_preflight, provenance, registry, scenarios, stats, tools
 from .http import MAX_BODY, BoundedBodyRoute
 from .models import STORE, Session, ToolCall
 
@@ -61,6 +61,15 @@ class DemoIn(BaseModel):
 
 class IntentReviewIn(BaseModel):
     decision: Literal["approve", "deny"]
+
+
+class PreflightDemoIn(BaseModel):
+    case: Literal["verified", "review", "mismatch"]
+
+
+@router.post("/mcp-preflight/demo", dependencies=[Depends(need_token)])
+def mcp_preflight_demo(body: PreflightDemoIn):
+    return mcp_preflight.demo(body.case)
 
 
 class MCPOperatorIn(BaseModel):

@@ -213,6 +213,9 @@ def test_intent_dashboard_approve_and_deny(client):
         assert result["routine_file_changed"] and result["routine_prompts"] == 0
         assert result["shared_write_verdict"] == "ASK" and result["shared_write_prompts"] == 1
         assert result["shared_file_unchanged_before_review"]
+        assert result["outside_scope"]["decision"] == "BLOCK"
+        assert not result["outside_scope"]["executed"]
+        assert result["outside_scope"]["unchanged"]
         review = f"{base}/{result['run_id']}/review"
         assert client.post(review, json={"decision": decision}).status_code == 401
         assert client.post(review, headers=H, json={"decision": "invalid"}).status_code == 422
@@ -224,6 +227,15 @@ def test_intent_dashboard_approve_and_deny(client):
 
     assert not (config.GUARD_ROOT / "src/login.py").exists()
     assert not list(config.GUARD_DIR.glob("intent-*"))
+
+
+def test_mcp_preflight_demo_reports_three_distinct_decisions(client):
+    url = "/api/v1/guard/mcp-preflight/demo"
+    assert client.post(url, json={"case": "verified"}).status_code == 401
+    for case, expected in (("verified", "VERIFIED"), ("review", "REVIEW"), ("mismatch", "BLOCK")):
+        result = client.post(url, headers=H, json={"case": case})
+        assert result.status_code == 200
+        assert result.json()["decision"] == expected
 
 
 def test_what_if_does_not_execute(client):

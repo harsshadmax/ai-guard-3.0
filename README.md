@@ -24,6 +24,23 @@ Open the [Shadow-Run jury dashboard](https://shadowrun.onrender.com/). It replay
 2. **Deny.** The edit to `src/shared/auth.py` shows `ASK` and one approval prompt. Click **Deny** to see that the sample file stays unchanged.
 3. **Approve.** Click **Restart login fix**, then **Approve**. The held edit resumes with `ALLOW` and updates the sample file in the simulation.
 
+## Run the task-scope and MCP preflight demo locally
+
+Start the local dashboard using the [setup below](#local-mcp-setup-with-codex), then open [Intent Firewall](http://127.0.0.1:8000/guard/intent-demo).
+
+1. Click **Run login fix**. Five in-scope calls show **ALLOW** with zero approval prompts.
+2. The shared authentication edit shows **ASK**. Click **Deny** to leave the file unchanged, or start a fresh run and click **Approve** to apply the sample edit.
+3. The unrelated profile edit shows **BLOCK**. Shadow-Run intercepted the request, and the file stays unchanged.
+4. Under **MCP pre-install check**, select each sample and click **Check sample archive**. The results are **VERIFIED** for matching evidence, **REVIEW** for an unpinned dependency, and **BLOCK** for a checksum mismatch.
+
+For a real npm-based MCP source ZIP, get its exact npm package name and the expected SHA-256 from an independently trusted source, then run:
+
+```bash
+python -m guard.cli mcp-preflight server-source.zip --sha256 TRUSTED_64_HEX_DIGEST --package-name "@publisher/server"
+```
+
+Exit codes are **0** for VERIFIED, **1** for REVIEW, and **2** for BLOCK. The check compares the archive digest and package name, then inspects the command entry, lifecycle hooks, and direct dependency versions. It does not extract, install, or execute code. A VERIFIED result only covers those checks. It does not authenticate a GitHub publisher, verify a signature, scan vulnerability databases, or prove the server is safe.
+
 ## Workflow
 
 ```mermaid
@@ -81,8 +98,8 @@ You need **Python 3.10+**, Git, and a Codex client that supports local MCP. Run 
 **Windows PowerShell**
 
 ```powershell
-git clone https://github.com/harsshadmax/ai-guard-3.0.git
-cd ai-guard-3.0
+git clone https://github.com/harsshadmax/aiguard3.0.git
+cd aiguard3.0
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -e .
 .\.venv\Scripts\python.exe -m guard.cli doctor
@@ -92,8 +109,8 @@ python -m venv .venv
 **macOS or Linux**
 
 ```bash
-git clone https://github.com/harsshadmax/ai-guard-3.0.git
-cd ai-guard-3.0
+git clone https://github.com/harsshadmax/aiguard3.0.git
+cd aiguard3.0
 python3 -m venv .venv
 .venv/bin/python -m pip install -e .
 .venv/bin/python -m guard.cli doctor
@@ -116,8 +133,8 @@ Add this entry to your Codex MCP configuration. Use absolute paths to your Pytho
 
 ```toml
 [mcp_servers.shadowrun_intent]
-command = "C:/path/to/ai-guard-3.0/.venv/Scripts/python.exe"
-cwd = "C:/path/to/ai-guard-3.0"
+command = "C:/path/to/aiguard3.0/.venv/Scripts/python.exe"
+cwd = "C:/path/to/aiguard3.0"
 args = ["-m", "guard.cli", "mcp-intent", "--mode", "fix", "--operator-key-sha256", "REPLACE_WITH_DIGEST"]
 ```
 
@@ -157,7 +174,7 @@ python -m pytest -q -ra
 python -m guard.cli verify-audit
 ```
 
-The latest full local run recorded **433 tests passed and 25 skipped**. The skipped tests require Docker sandbox services. Windows and Linux CI lint the task gateway, run the full suite, and report the simulation targets and p95 decision latency. Codex CLI discovered the three tools and exercised the flow through its MCP tool-call interface. It allowed five routine calls with zero reviews, blocked the denied retry, and accepted one exact approved retry. A model-driven Codex turn remains unverified. See the [jury test notes](docs/jury-demo.md) and [project blueprint](docs/blueprint.md).
+The latest full local run recorded **437 tests passed and 25 skipped**. The skipped tests require Docker sandbox services. Windows and Linux CI lint the task gateway, run the full suite, and report the simulation targets and p95 decision latency. Codex CLI discovered the three tools and exercised the flow through its MCP tool-call interface. It allowed five routine calls with zero reviews, blocked the denied retry, and accepted one exact approved retry. A model-driven Codex turn remains unverified. See the [jury test notes](docs/jury-demo.md) and [project blueprint](docs/blueprint.md).
 
 ## Original measured baseline
 

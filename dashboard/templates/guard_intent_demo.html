@@ -4,6 +4,7 @@
 <section class="intent-intro">
   <h1>Intent Firewall</h1>
   <p class="muted">Watch Shadow-Run check what an agent can do during a login fix. Then inspect a sample MCP archive before installation.</p>
+  <p class="muted small">For the jury simulation, start with <strong>Run login fix</strong>. The operator key is only for a connected MCP client.</p>
 </section>
 <div class="intent-workbench">
 <section id="intent-demo" class="card intent-panel" aria-labelledby="intent-result-heading">
@@ -64,10 +65,11 @@
 </section>
 </div>
 <details id="mcp-intent" class="card wide intent-live">
-  <summary>Live MCP reviews</summary>
-  <p class="muted">For a connected coding agent. Approve a held edit here, then retry the exact call in the client.</p>
-  <form id="mcp-intent-form" class="whatif">
-    <label class="grow">Operator key <input id="mcp-intent-key" type="password" autocomplete="off" required></label>
+  <summary>Live MCP reviews for connected agents</summary>
+  <p class="muted" id="mcp-intent-key-help">Enter the operator key generated during MCP setup. To try the simulation, use <a href="#intent-start">Run login fix</a>.</p>
+  <form id="mcp-intent-form" class="whatif" novalidate>
+    <label class="grow">MCP operator key <input id="mcp-intent-key" type="password" autocomplete="off"
+      minlength="32" maxlength="256" aria-describedby="mcp-intent-key-help" required></label>
     <button class="btn ghost" type="submit">Load MCP reviews</button>
   </form>
   <p id="mcp-intent-status" role="status" tabindex="-1"></p>

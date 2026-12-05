@@ -289,6 +289,7 @@
   var mcpForm = $("#mcp-intent-form");
   if (mcpForm) {
     var mcpItems = $("#mcp-intent-items"), mcpStatus = $("#mcp-intent-status");
+    var operatorInput = $("#mcp-intent-key");
     var mcpBase = "/api/v1/guard/mcp-intent/reviews";
     function loadReviews(key) {
       return api(mcpBase, {method: "POST", body: {key: key}}).then(function (rows) {
@@ -325,9 +326,21 @@
         });
       });
     }
+    operatorInput.addEventListener("input", function () {
+      if (operatorInput.hasAttribute("aria-invalid")) {
+        operatorInput.removeAttribute("aria-invalid");
+        mcpStatus.textContent = "";
+      }
+    });
     mcpForm.addEventListener("submit", function (event) {
       event.preventDefault();
-      var key = $("#mcp-intent-key").value;
+      var key = operatorInput.value;
+      if (key.length < operatorInput.minLength || key.length > operatorInput.maxLength) {
+        operatorInput.setAttribute("aria-invalid", "true");
+        mcpStatus.textContent = "Enter your MCP operator key to load live reviews. For the jury simulation, click Run login fix above.";
+        operatorInput.focus();
+        return;
+      }
       loadReviews(key).catch(function (e) { mcpStatus.textContent = e.message; });
     });
   }
